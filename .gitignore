@@ -3,3 +3,7 @@ __pycache__/
 kutatas/adat/
 .pytest_cache/
 kutatas/kronos_cache/*_veletlen/
+bot/telegram.local.json
+bot/naplo/
+bot/bot.lock
+bot/STOP

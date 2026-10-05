@@ -1,0 +1,883 @@
+"""IBKR paper bot - automatikus kereskedés a szerver (ibkr_mcp_v5.py) kódjával, KIZÁRÓLAG paper számlán.
+
+Futás (a Windows Feladatütemező hétköznap 15:35-kor, budapesti idő szerint indítja, lásd telepites.ps1):
+  python bot/ibkr_bot.py              éles paper-futás: vár a New York-i 15:40-ig (rövidített napon 12:40), lefut, kilép
+  python bot/ibkr_bot.py --dry-run    PRÓBAÜZEM: mindent kiszámol, de semmit nem küld be; a tervet Telegramon küldi
+  python bot/ibkr_bot.py --most       nem vár a célidőig (kézi próba; a beküldési határidő ekkor is él)
+
+Sorrend: a) napi rutin (a tegnapi záróárakból, mint a backtest) -> b) zárások (a védő stop törlésével / átméretezésével,
+mint a prepare_close_position) -> c) vételek és feltöltések (bracket: LOC vétel + GTC védő stop) -> a hiányzó védő
+stopok pótlása -> összefoglaló Telegramon.
+Megbízások: limit-on-close (LOC), legkésőbb a zárás előtt 15 perccel (15:45 ET); ha a LOC nem megy, piacképes limit
+a határidőkor. Minden vétel ugyanazon a kockázati kapun (risk_check_buy) és limiteken megy át, mint a chatben.
+
+Biztonság: csak 7497 / 4002 porton ÉS 'DU' kezdetű számlán kereskedik; különben azonnal leáll és Telegramon jelez. Éles
+mód nincs, és nincs olyan kapcsoló, ami bekapcsolná (az IBKR_ALLOW_LIVE-ot a bot figyelmen kívül hagyja). A chat
+jelszavát nem használja és nem tárolja. Vészfék (kill switch): új vétel nincs, a zárások és a stopok kezelése megy.
+Napi limit: legfeljebb 10 megbízás, a vételek összértéke legfeljebb a számla 100%-a. Adatellenőrzés: nincs kereskedés,
+ha a SPY adata nem friss, vagy az univerzum >10%-ára nincs ár; az egy nap alatt >50%-ot ugró jelöltet kihagyja.
+Dupla küldés ellen: napi és szimbólumonkénti orderRef (BOT-ÉÉÉÉHHNN-SZIMBÓLUM-...), beküldés előtt a nyitott
+megbízások és teljesülések ellenőrzése. Egyszerre egy példány fut (zárolt bot.lock). Ha a bot/STOP fájl létezik,
+semmit nem küld be.
+"""
+import argparse
+import csv
+import dataclasses
+import datetime as dt
+import importlib.util
+import json
+import logging
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import Callable, List, Optional
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import idozites  # noqa: E402
+import telegram  # noqa: E402
+
+NAPLO = HERE / "naplo"
+STOP_FILE = HERE / "STOP"
+LOCK_FILE = HERE / "bot.lock"
+PAPER_PORTS = {7497, 4002}
+MAX_ORDERS = 10                    # naponta legfeljebb ennyi zárás + vétel (a pótolt védő stop nem számít bele;
+                                   # egy bracket - vétel + védő stop - egy megbízásnak számít)
+MAX_BUY_FRAC = 1.00                # a napi vételek összértéke legfeljebb a számla 100%-a
+JUMP_LIMIT = 0.50                  # ennél nagyobb egynapos árugrású jelöltet kihagy
+MISSING_LIMIT = 0.10               # ha az univerzum ennél nagyobb részére nincs ár, nem kereskedik
+BUY_LOC_PCT = 0.01                 # LOC vétel limitje: az aktuális ár +1% (a záróáron teljesül, ha az ez alatt van)
+SELL_LOC_PCT = 0.03                # LOC eladás limitje: az aktuális ár -3%
+CSV_COLS = ["datum", "rangsor_eleje", "javaslat", "megbizas", "teljesules", "ar", "ok"]
+log = logging.getLogger("ibkr_bot")
+
+
+class BotAbort(Exception):
+    """Azonnali leállás (nem paper számla, TWS nem érhető el...)."""
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# betöltés, napló, zár
+# ---------------------------------------------------------------------------------------------------------------
+
+def load_server(profile: str):
+    """A szerver betöltése könyvtárként. A chat mentett profilját NEM írja felül (csak a memóriában vált)."""
+    os.environ.pop("IBKR_ALLOW_LIVE", None)               # éles mód nincs: ezt a kapcsolót a bot nem veszi figyelembe
+    spec = importlib.util.spec_from_file_location("ibkr_srv_bot", ROOT / "ibkr_mcp_v5.py")
+    srv = importlib.util.module_from_spec(spec)
+    sys.modules["ibkr_srv_bot"] = srv
+    spec.loader.exec_module(srv)
+    return configure_server(srv, profile)
+
+
+def configure_server(srv, profile: str):
+    name = srv._norm_profile(profile)
+    if not name:
+        raise BotAbort(f"ismeretlen IBKR_BOT_PROFILE: {profile!r} (mag | momentum | lendulet | kronos)")
+    srv._sync_profile_from_file = lambda: None            # a chat profilváltása ne írja át a bot profilját
+    srv.apply_profile(name)
+    srv.PROPOSALS_FILE = NAPLO / "javaslatok.json"        # a chat „vétel N” javaslatait ne írja felül
+    return srv
+
+
+class _Mask(logging.Filter):
+    def __init__(self, token: Optional[str]):
+        super().__init__()
+        self.token = token
+
+    def filter(self, record):
+        if self.token:
+            record.msg = telegram.mask(record.getMessage(), self.token)
+            record.args = ()
+        return True
+
+
+def setup_logging(day: dt.date, token: Optional[str]) -> Path:
+    NAPLO.mkdir(parents=True, exist_ok=True)
+    path = NAPLO / f"{day:%Y-%m-%d}.log"
+    log.setLevel(logging.INFO)
+    for h in list(log.handlers):
+        log.removeHandler(h)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    for h in (logging.FileHandler(path, encoding="utf-8"), logging.StreamHandler(sys.stderr)):
+        h.setFormatter(fmt)
+        h.addFilter(_Mask(token))
+        log.addHandler(h)
+    logging.getLogger("ibkr_quant").setLevel(logging.INFO)
+    for name in ("ibkr_quant", "ib_async", "ib_insync"):
+        lg = logging.getLogger(name)
+        for h in log.handlers:
+            if h not in lg.handlers:
+                lg.addHandler(h)
+    return path
+
+
+class SingleInstance:
+    """Operációs rendszer szintű fájlzár: ha a folyamat összeomlik, a zár magától felszabadul."""
+
+    def __init__(self, path: Optional[Path] = None):
+        self.path = path or LOCK_FILE
+        self.fh = None
+
+    def acquire(self) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.fh = open(self.path, "a+")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.fh.close()
+            self.fh = None
+            return False
+        self.fh.seek(0)
+        self.fh.truncate()
+        self.fh.write(f"{os.getpid()} {dt.datetime.now().isoformat(timespec='seconds')}\n")
+        self.fh.flush()
+        return True
+
+    def release(self) -> None:
+        if self.fh is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        self.fh.close()
+        self.fh = None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# a bot
+# ---------------------------------------------------------------------------------------------------------------
+
+@dataclasses.dataclass
+class Item:
+    """Egy döntés (zárás / vétel / feltöltés / stop) és sorsa - a naplóhoz, a CSV-hez és a Telegram-összefoglalóhoz."""
+    kind: str                    # ZÁRÁS | VÉTEL | FELTÖLTÉS | STOP
+    symbol: str
+    qty: int = 0
+    limit: Optional[float] = None
+    stop: Optional[float] = None
+    order: str = ""              # a beküldött megbízás leírása
+    status: str = ""             # beküldve | próbaüzem | kihagyva | hiba | már beküldve
+    why: str = ""
+    ref: str = ""
+
+
+class Bot:
+    def __init__(self, srv, tg: telegram.Telegram, dry_run: bool = False, now_fn: Optional[Callable] = None,
+                 sleep_fn: Callable = time.sleep, stop_file: Path = STOP_FILE, naplo: Path = NAPLO, wait: bool = True):
+        self.srv, self.tg, self.dry = srv, tg, dry_run
+        self.now_fn = now_fn or (lambda: dt.datetime.now(idozites.NY))
+        self.sleep = sleep_fn
+        self.stop_file, self.naplo, self.wait = stop_file, naplo, wait
+        self.items: List[Item] = []
+        self.notes: List[str] = []
+        self.alerts: List[str] = []
+        self.orders_sent = 0
+        self.buy_value = 0.0
+        self.day: Optional[dt.date] = None
+        self.plan: Optional[dict] = None
+        self.ctx_end: Optional[dict] = None
+        self.loc_ok = True
+        self.fallback: List[Item] = []
+        self.in_fallback = False
+        self.deadline: Optional[dt.datetime] = None
+        self._fills: Optional[List[dict]] = None
+        self.sent_refs: set = set()        # a ma már beküldött azonosítók (újraindítás után is: naplo/<nap>.json)
+        self.brake_alerted = False
+
+    # ---- segédfüggvények
+    def now(self) -> dt.datetime:
+        return self.now_fn().astimezone(idozites.NY)
+
+    def alert(self, text: str) -> None:
+        """Azonnali Telegram-jelzés (hiba, TWS, veszteségfék, vészfék, adatprobléma, nem paper számla)."""
+        self.alerts.append(text)
+        log.warning("RIASZTÁS: %s", text)
+        self.tg.send(f"⚠ IBKR paper bot ({self.day or ''}): {text}")
+
+    def stopped(self) -> bool:
+        return self.stop_file.exists()
+
+    def ref(self, sym: str, kind: str) -> str:
+        """Napi és papíronkénti azonosító; a LOC helyetti tartalék-megbízásé '-T' végű."""
+        return f"BOT-{self.day:%Y%m%d}-{sym}-{kind}" + ("" if self.loc_ok else "-T")
+
+    def _state_path(self) -> Path:
+        return self.naplo / f"{self.day:%Y-%m-%d}.json"
+
+    def load_day_state(self) -> None:
+        """A napi számlálók és a beküldött azonosítók (egy újraindítás nem nullázza a napi limitet)."""
+        try:
+            d = json.loads(self._state_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        self.orders_sent = int(d.get("orders_sent", 0))
+        self.buy_value = float(d.get("buy_value", 0.0))
+        self.sent_refs = set(d.get("refs") or [])
+
+    def save_day_state(self) -> None:
+        try:
+            self.naplo.mkdir(parents=True, exist_ok=True)
+            tmp = self._state_path().with_suffix(".tmp")
+            tmp.write_text(json.dumps({"orders_sent": self.orders_sent, "buy_value": self.buy_value,
+                                       "refs": sorted(self.sent_refs)}), encoding="utf-8")
+            tmp.replace(self._state_path())
+        except OSError:
+            log.exception("a napi állapot nem menthető")
+
+    def mark_sent(self, ref: str, buy_value: float = 0.0, count: bool = True) -> None:
+        self.sent_refs.add(ref)
+        if count:
+            self.orders_sent += 1
+        self.buy_value += buy_value
+        self.save_day_state()
+
+    def job(self, fn, wait: float = 120.0):
+        return self.srv.ib_job(fn, wait=wait)
+
+    # ---- biztonság
+    def assert_paper(self, acct: Optional[dict] = None) -> dict:
+        """Csak 7497 / 4002 porton ÉS csak 'DU' kezdetű számlán. Bármi más: azonnali leállás + riasztás."""
+        port = int(self.srv.CFG.port)
+        if port not in PAPER_PORTS:
+            raise BotAbort(f"NEM PAPER PORT: {port} (csak 7497 vagy 4002) - a bot leállt, semmit nem küldött be")
+        if acct is None:
+            acct = self.job(lambda ib, ibm: self.srv.get_account(ib), wait=60)
+        ids = [acct["account"]] if acct.get("account") else list(acct.get("account_ids") or [])
+        if not ids or not all(str(a).upper().startswith("DU") for a in ids):
+            raise BotAbort(f"NEM PAPER SZÁMLA: {', '.join(map(str, ids)) or 'ismeretlen'} (csak 'DU' kezdetű) - a bot "
+                           "leállt, semmit nem küldött be")
+        if acct.get("account_problem"):
+            raise BotAbort(f"számla-probléma: {acct['account_problem']}")
+        return acct
+
+    def data_check(self, plan: dict) -> List[str]:
+        """Kereskedést tiltó adatproblémák (üres lista = rendben)."""
+        out = []
+        spy = plan["data"].get(self.srv.BENCH)
+        want = idozites.prev_trading_day(self.day)
+        if spy is None or not len(spy):
+            out.append("nincs SPY-adat")
+        elif spy.index[-1].date() < want:
+            out.append(f"a SPY adata nem friss (utolsó nap {spy.index[-1].date()}, várt {want})")
+        syms = plan["syms"]
+        miss = [s for s in syms if s not in plan["data"]]
+        if syms and len(miss) / len(syms) > MISSING_LIMIT:
+            out.append(f"az univerzum {len(miss) / len(syms) * 100:.0f}%-ára nincs ár ({len(miss)}/{len(syms)}, "
+                       f"limit {MISSING_LIMIT * 100:.0f}%)")
+        return out
+
+    def loss_brakes(self, rk: dict) -> List[str]:
+        c = self.srv.CFG
+        out = []
+        for key, lim, name in (("day_ret", c.max_daily_loss_pct, "napi"), ("week_ret", c.max_weekly_loss_pct, "heti"),
+                               ("dd", c.max_drawdown_pct, "csúcsról számolt")):
+            v = rk.get(key)
+            if v is not None and v <= -lim:
+                out.append(f"{name} veszteség {v * 100:.1f}% (limit -{lim * 100:.0f}%) - új vétel nincs")
+        return out
+
+    def jumped(self, sym: str, live: Optional[float] = None) -> Optional[str]:
+        df = self.plan["data"].get(sym)
+        if df is None or len(df) < 3:
+            return "nincs elég adat"
+        c = df["close"].astype(float).values
+        r = c[-1] / c[-2] - 1
+        if abs(r) > JUMP_LIMIT:
+            return f"egy nap alatt {r * 100:+.0f}% árváltozás ({df.index[-1].date()}) - gyanús adat / esemény"
+        if live and abs(live / c[-1] - 1) > JUMP_LIMIT:
+            return f"ma {(live / c[-1] - 1) * 100:+.0f}% a tegnapi záróhoz képest"
+        return None
+
+    # ---- megbízások (a szerver végrehajtó kódjával, LOC megbízás-típussal)
+    def _loc(self, ibm, action: str, qty: int, limit: float, ref: str, acc: str):
+        o = ibm.LimitOrder(action, qty, limit, tif="DAY", orderRef=ref, account=acc)
+        o.orderType = "LOC"
+        return o
+
+    def defer(self, it: Item) -> bool:
+        """Ha a LOC nem elérhető, a többi megbízás is a határidőkor megy ki piacképes limittel."""
+        if self.loc_ok or self.in_fallback or self.now() >= self.deadline:
+            return False
+        it.status = "átütemezve"
+        it.why = f"{it.why} | a LOC nem elérhető: piacképes limit a határidőkor".strip(" |")
+        self.fallback.append(it)
+        return True
+
+    def late(self) -> Optional[str]:
+        if self.now() >= self.deadline:
+            return f"lejárt a beküldési határidő ({self.deadline:%H:%M} New York)"
+        return None
+
+    def can_send(self, ref: str = "") -> Optional[str]:
+        if ref and ref in self.sent_refs:
+            return "már beküldve (ma, a bot napi állapota szerint)"
+        if self.stopped():
+            return "a bot/STOP fájl létezik - nem küldök be semmit"
+        if self.orders_sent >= MAX_ORDERS:
+            return f"elérte a napi {MAX_ORDERS} megbízásos limitet"
+        if self.now() >= self.deadline:
+            return f"lejárt a beküldési határidő ({self.deadline:%H:%M} New York)"
+        return None
+
+    # ---- zárás
+    def close(self, key: str, why: str) -> Item:
+        srv = self.srv
+        po = srv.parse_opt_key(key)
+        sym = po[0] if po else key
+        it = Item("ZÁRÁS", key, why=why, ref=self.ref(sym.replace(" ", ""), "ZAR"))
+        self.items.append(it)
+        if po:
+            it.status, it.why = "kihagyva", why + " | opciót a bot nem kezel - zárd a chatben („zárás …”)"
+            self.alert(f"opciós pozíció zárási javaslata: {key} ({why}) - a bot opciót nem kezel")
+            return it
+        block = self.can_send(it.ref)
+        if block:
+            it.status, it.why = ("már beküldve" if block.startswith("már") else "kihagyva"), f"{why} | {block}"
+            return it
+        if self.defer(it):
+            return it
+        res: dict = {}
+        oca = f"{it.ref}-OCA"
+
+        def make(ibm, pl, acc):
+            """LOC (vagy tartalékként piacképes limit) SELL egy OCA-csoportban az új védő stoppal: ha a záró megbízás
+            nem teljesül (pl. a záróár a limit alatt van), a stop megmarad; ha teljesül, a stopot az IB törli."""
+            if self.loc_ok:
+                o = self._loc(ibm, "SELL", int(pl["qty"]), it.limit, it.ref, acc)
+            else:
+                o = ibm.LimitOrder("SELL", int(pl["qty"]), it.limit, tif="DAY", orderRef=it.ref, account=acc)
+            o.ocaGroup, o.ocaType = oca, 2
+            return o
+
+        def fn(ib, ibm):
+            self.assert_paper(srv.get_account(ib))
+            ctx = srv.build_context(ib, ibm, sym, need_pnl=False)
+            if srv._ref_seen(ib, ctx["orders"], it.ref):
+                return "már beküldve"
+            plan = srv.plan_close(sym, 0, ctx)
+            if plan["reasons"]:
+                return "kihagyva: " + "; ".join(plan["reasons"])
+            it.qty = int(plan["qty"])
+            it.limit = srv._px_down(plan["ref"] * (1 - SELL_LOC_PCT)) if self.loc_ok else plan["limit"]
+            if self.dry:
+                return "próbaüzem"
+            late = self.late()
+            if late:
+                return "kihagyva: " + late
+            rec = {"params": {"symbol": sym, "qty": 0}, "ref": it.ref}
+            txt = srv.execute_close(ib, ibm, "BOT", rec, order_fn=lambda pl, acc: make(ibm, pl, acc),
+                                    until_filled=not self.loc_ok, result=res)
+            rest = int(it.qty - (res.get("filled") or 0))
+            if res.get("status") and not res.get("rejected") and not res.get("aborted") and rest > 0:
+                stop_px = float(res.get("stop_px") or 0.0) or srv.default_stop(plan["ref"])
+                so = ibm.StopOrder("SELL", rest, srv._px(stop_px), tif="GTC", orderRef=it.ref + "-V",
+                                   account=ctx["acct"].get("account") or "")
+                so.ocaGroup, so.ocaType = oca, 2
+                st = srv._await(ib, [ib.placeOrder(ctx["contract"], so)])[0]
+                it.stop = srv._px(stop_px)
+                if st in srv.BAD_STATES:
+                    self.alert(f"{sym}: a záró megbízás melletti védő stopot az IB elutasította - ellenőrizd TWS-ben!")
+            return txt
+
+        try:
+            txt = self.job(fn)
+        except BotAbort:
+            raise
+        except Exception as e:
+            it.status, it.why = "hiba", f"{why} | {srv._err(e)}"
+            self.alert(f"zárási hiba ({key}): {srv._err(e)}")
+            return it
+        self._settle(it, txt, res, "SELL")
+        return it
+
+    def _settle(self, it: Item, txt: str, res: dict, action: str) -> None:
+        if res.get("duplicate"):
+            it.status = "már beküldve"
+            return
+        if res.get("aborted"):
+            it.status, it.why = "megszakítva", f"{it.why} | {res.get('msg', txt)}".strip(" |")
+            self.alert(f"{it.symbol}: {res.get('msg', txt)} - ellenőrizd TWS-ben")
+            return
+        if txt in ("már beküldve", "próbaüzem") or txt.startswith("kihagyva"):
+            it.status = txt.split(":")[0]
+            if txt.startswith("kihagyva"):
+                it.why = f"{it.why} | {txt.split(':', 1)[1].strip()}" if it.why else txt.split(":", 1)[1].strip()
+            return
+        if res.get("rejected"):
+            it.status = "elutasítva"
+            it.why = f"{it.why} | {res.get('msg', '')}".strip(" |")
+            if res.get("order_type") == "LOC":
+                self.loc_ok = False
+                self.fallback.append(it)
+            return
+        if res.get("blocked"):
+            it.status, it.why = "kihagyva", f"{it.why} | {txt}".strip(" |")
+            return
+        if not res.get("status"):                    # nem derül ki, hogy kiment-e: nem számoljuk elküldöttnek
+            it.status, it.why = "ismeretlen", f"{it.why} | {txt}".strip(" |")
+            self.alert(f"{it.symbol}: a megbízás állapota ismeretlen ({txt[:200]}) - ellenőrizd TWS-ben")
+            return
+        it.status = "beküldve"
+        it.order = (f"{action} {it.qty} {it.symbol} {res.get('order_type', 'LMT')} @ {it.limit:.2f}"
+                    + (f" + védő stop {it.stop:.2f} (GTC)" if it.stop else ""))
+        self.mark_sent(it.ref, it.qty * it.limit if action == "BUY" else 0.0)
+        log.info("%s: %s | %s", it.kind, it.order, txt.replace("\n", " | "))
+
+    # ---- vétel / feltöltés
+    def buy(self, p: dict, equity: float) -> Item:
+        srv = self.srv
+        sym = p["symbol"]
+        it = Item("FELTÖLTÉS" if p.get("kind") == "feltöltés" else "VÉTEL", sym, ref=self.ref(sym, "VET"))
+        self.items.append(it)
+        bad = self.jumped(sym)
+        if bad:
+            it.status, it.why = "kihagyva", f"adatellenőrzés: {bad}"
+            return it
+        block = self.can_send(it.ref)
+        if block:
+            it.status, it.why = ("már beküldve" if block.startswith("már") else "kihagyva"), block
+            return it
+        if self.defer(it):
+            return it
+        try:
+            self._buy(p, equity, it)
+        except BotAbort:
+            raise
+        except Exception as e:
+            it.status, it.why = "hiba", srv._err(e)
+            self.alert(f"vételi hiba ({sym}): {srv._err(e)}")
+        return it
+
+    def _buy(self, p: dict, equity: float, it: Item) -> None:
+        srv = self.srv
+        sym = p["symbol"]
+        ctx = self.job(lambda ib, ibm: srv.build_context(ib, ibm, sym))
+        self.assert_paper(ctx["acct"])
+        q = ctx.get("quote") or {}
+        ref_px = q.get("ask") or q.get("last")
+        if not ref_px or not q.get("fresh"):
+            it.status, it.why = "kihagyva", "nincs friss ár"
+            return
+        bad = self.jumped(sym, ref_px)
+        if bad:
+            it.status, it.why = "kihagyva", f"adatellenőrzés: {bad}"
+            return
+        limit = srv._px(ref_px * (1 + (BUY_LOC_PCT if self.loc_ok else 0.001)))
+        order, info = srv.proposal_order(p, ctx, limit)
+        if order is None:
+            it.status, it.why = "kihagyva", info
+            return
+        room = MAX_BUY_FRAC * equity - self.buy_value
+        if order["qty"] * limit > room:
+            order["qty"] = int(max(0.0, room) // limit)
+            if order["qty"] <= 0:
+                it.status, it.why = "kihagyva", f"a napi vételi keret (a számla {MAX_BUY_FRAC * 100:.0f}%-a) elfogyott"
+                return
+            info += f"; a napi vételi keret miatt {order['qty']} db"
+        it.qty, it.limit, it.stop = order["qty"], order["limit"], order["stop"]
+        ex = srv.exposure_info(ctx)
+        checks = srv.data_checks(sym, sorted(ex["held_syms"] | ex["pending_syms"]))
+        reasons, _ = srv.risk_check_buy(order, ctx, checks)
+        if reasons:
+            it.status, it.why = "kihagyva", "kockázati kapu: " + "; ".join(reasons)
+            if any("veszteséglimit" in r or "drawdown" in r for r in reasons) and not self.brake_alerted:
+                self.brake_alerted = True
+                self.alert("VESZTESÉGFÉK: " + "; ".join(r for r in reasons if "veszteséglimit" in r or "drawdown" in r))
+            return
+        it.why = info
+        if self.dry:
+            it.status = "próbaüzem"
+            self.buy_value += it.qty * it.limit   # csak a terv kerete (nem mentjük)
+            return
+        res: dict = {}
+
+        def fn(ib, ibm):
+            self.assert_paper(srv.get_account(ib))
+            late = self.late()
+            if late:
+                return "kihagyva: " + late
+            parent = (lambda qty, lim, ref, acc: self._loc(ibm, "BUY", qty, lim, ref, acc)) if self.loc_ok else None
+            return srv.execute_buy(ib, ibm, "BOT", {"params": order, "ref": it.ref, "checks": checks},
+                                   parent_fn=parent, result=res)
+
+        txt = self.job(fn)
+        self._settle(it, txt, res, "BUY")
+
+    # ---- hiányzó védő stop pótlása
+    def missing_stops(self, skip: set) -> List[Item]:
+        srv = self.srv
+        out: List[Item] = []
+        try:
+            ctx = self.job(lambda ib, ibm: srv.build_context(ib, ibm, need_pnl=False))
+        except BotAbort:
+            raise
+        except Exception as e:
+            self.alert(f"a védő stopok ellenőrzése nem sikerült: {srv._err(e)}")
+            return out
+        for p in ctx["positions"].values():
+            sym = p["symbol"]
+            if (p.get("sec", "STK") != "STK" or p["qty"] <= 0 or p.get("ccy", "USD") != "USD" or sym in skip
+                    or sym in srv.core_symbol_set()):
+                continue
+            have = sum(o["qty"] for o in srv.protective_orders(sym, ctx["orders"]))
+            selling = sum(o["qty"] for o in ctx["orders"] if o["symbol"] == sym and o["sec"] == "STK"
+                          and o["action"] == "SELL" and o["type"] not in srv.PROTECTIVE_TYPES)
+            need = int(p["qty"] - have - selling)     # egy futó záró megbízás mellé nem tesz stopot (short-kockázat)
+            if need <= 0:
+                continue
+            px = float(p.get("price") or p.get("avg_cost") or 0.0)
+            base = float(p.get("avg_cost") or px)
+            stop = srv._px(srv.default_stop(base))
+            note = f"{need} db védő stop nélkül; stop a belépési ár ({base:.2f}) alatt {srv.stop_text()}"
+            if px and stop >= px * 0.97:
+                stop = srv._px(srv.default_stop(px))
+                note = f"{need} db védő stop nélkül; a belépési árhoz mért stop a mai ár fölött lenne, ezért a mai ártól"
+            it = Item("STOP", sym, qty=need, stop=stop, why=note, ref=self.ref(sym, "STOP"))
+            out.append(it)
+            self.items.append(it)
+            if self.stopped():                       # a védő stop kockázatot csökkent: a napi limit és a határidő
+                it.status, it.why = "kihagyva", f"{note} | a bot/STOP fájl létezik"   # nem vonatkozik rá
+                continue
+            if self.dry:
+                it.status = "próbaüzem"
+                continue
+
+            def fn(ib, ibm, it=it):
+                self.assert_paper(srv.get_account(ib))
+                c = srv.build_context(ib, ibm, it.symbol, need_pnl=False)
+                if srv._ref_seen(ib, c["orders"], it.ref) or it.ref in self.sent_refs:
+                    return "már beküldve"
+                acc = c["acct"].get("account") or ""
+                o = ibm.StopOrder("SELL", it.qty, it.stop, tif="GTC", orderRef=it.ref, account=acc)
+                t = ib.placeOrder(c["contract"], o)
+                return srv._await(ib, [t])[0]
+
+            try:
+                st = self.job(fn)
+            except BotAbort:
+                raise
+            except Exception as e:
+                it.status, it.why = "hiba", f"{note} | {srv._err(e)}"
+                self.alert(f"a hiányzó stop ({sym}) nem pótolható: {srv._err(e)}")
+                continue
+            if st == "már beküldve":
+                it.status = st
+            elif st in srv.BAD_STATES:
+                it.status, it.why = "elutasítva", f"{note} | IB: {st}"
+                self.alert(f"a pótolt védő stopot ({sym}) az IB elutasította - ellenőrizd TWS-ben!")
+            else:
+                it.status, it.order = "beküldve", f"SELL {it.qty} {sym} STP {it.stop:.2f} (GTC)"
+                self.mark_sent(it.ref, count=False)
+        return out
+
+    # ---- a nap
+    def run(self) -> int:
+        srv = self.srv
+        now = self.now()
+        self.day = now.date()
+        plan_t = idozites.plan_for(now)
+        if plan_t["action"] == "zarva":
+            log.info("%s: a New York-i tőzsde zárva - nincs teendő", self.day)
+            return 0
+        warn = idozites.calendar_warning(self.day)
+        if warn:
+            self.notes.append(warn)
+        self.connect_until(plan_t["target"])                 # TWS / Gateway + paper-ellenőrzés
+        close = self.ib_close_time()
+        plan_t = idozites.plan_for(self.now(), close)
+        if plan_t["action"] == "zarva":
+            log.info("%s: az IB szerint ma nincs kereskedés", self.day)
+            return 0
+        self.deadline = plan_t["deadline"]
+        self.load_day_state()
+        if plan_t["action"] == "keso":
+            self.alert(f"a bot későn indult ({self.now():%H:%M} New York; határidő {self.deadline:%H:%M}) - ma nem "
+                       "kereskedik")
+            return 0
+        if self.wait and plan_t["action"] == "var":
+            if plan_t["wait_s"] > 15 * 60:
+                self.prefetch()
+            self.sleep_until(plan_t["target"])
+        if self.stopped():
+            self.dry = True
+            self.notes.append("a bot/STOP fájl létezik: semmit nem küldök be (a tervet elküldöm)")
+        self.assert_paper()
+        log.info("napi rutin indul (profil %s, %s)", srv.CFG.risk_profile, "PRÓBAÜZEM" if self.dry else "paper")
+        self.plan = plan = srv.daily_plan(lambda m: log.info("rutin: %s", m))
+        ctx = plan["ctx"]
+        if ctx is None:
+            raise BotAbort(f"a számla nem érhető el: {plan.get('ctx_err')}")
+        self.assert_paper(ctx["acct"])
+        if ctx["kill"]:
+            self.alert("VÉSZFÉK (kill switch) aktív: új vétel nincs; a zárások és a védő stopok kezelése megy")
+        brakes = self.loss_brakes(ctx.get("risk") or {})
+        if brakes:
+            self.alert("VESZTESÉGFÉK: " + "; ".join(brakes))
+        problems = self.data_check(plan)
+        if problems:
+            self.alert("ADATPROBLÉMA, ma nincs kereskedés: " + "; ".join(problems))
+        try:
+            if not problems:
+                for key, why in plan["exits"]:
+                    self.close(key, why)
+                eq = float(ctx["acct"].get("equity_usd") or 0.0)
+                for p in plan["proposals"]:
+                    self.buy(p, eq)
+            else:
+                for p in plan["proposals"]:
+                    self.items.append(Item("VÉTEL", p["symbol"], status="kihagyva", why="adatprobléma"))
+            self.run_fallback()
+        except BotAbort:
+            raise
+        except Exception as e:                       # a stopok pótlása és az összefoglaló ekkor is lefut
+            self.alert(f"hiba a megbízások közben: {srv._err(e)}")
+            log.error("%s", traceback.format_exc()[-2000:])
+        try:
+            closing = {i.symbol for i in self.items if i.kind == "ZÁRÁS"
+                       and i.status in ("beküldve", "próbaüzem", "már beküldve", "átütemezve")}
+            self.missing_stops(closing)
+        except BotAbort:
+            raise
+        except Exception as e:
+            self.alert(f"hiba a védő stopok pótlásakor: {srv._err(e)}")
+        try:
+            self.ctx_end = self.job(lambda ib, ibm: srv.build_context(ib, ibm, need_pnl=True))
+        except Exception as e:
+            self.notes.append(f"a záró számlaállapot nem kérdezhető le: {srv._err(e)}")
+        try:
+            self.write_csv()
+        except OSError as e:                         # pl. a donesek.csv nyitva van az Excelben
+            self.notes.append(f"a döntési tábla (donesek.csv) nem írható: {e}")
+        self.tg.send(self.summary())
+        return 0
+
+    def connect_until(self, target: Optional[dt.datetime]) -> dict:
+        """Paper-ellenőrzés a TWS-sel. Ha a TWS még nem fut (pl. az IBC most indítja), percenként újrapróbálja a
+        célidőig; utána riaszt és leáll."""
+        last = None
+        while True:
+            try:
+                return self.assert_paper()
+            except BotAbort:
+                raise
+            except Exception as e:
+                last = e
+            if target is None or self.now() >= target:
+                break
+            log.info("a TWS / IB Gateway még nem érhető el (%s) - újrapróbálom", self.srv._err(last)[:120])
+            self.sleep(min(60.0, max(1.0, (target - self.now()).total_seconds())))
+        raise BotAbort(f"a TWS / IB Gateway nem érhető el: {self.srv._err(last)}")
+
+    def ib_close_time(self) -> Optional[dt.time]:
+        """A mai zárás az IB szerint (rövidített nap, előre nem ismert ünnep); None, ha nem derül ki."""
+        srv = self.srv
+
+        def fn(ib, ibm):
+            c = srv._qualify(ib, ibm, srv.BENCH)
+            if c is None:
+                return None
+            cds = ib.reqContractDetails(c)
+            return getattr(cds[0], "liquidHours", "") if cds else None
+
+        try:
+            spec = self.job(fn, wait=60)
+        except Exception:
+            return None
+        t = idozites.ib_close_time(spec or "", self.day)
+        if t and t != idozites.close_time(self.day):
+            self.notes.append(f"az IB szerint ma {t:%H:%M}-kor zár a tőzsde (a naptár: {idozites.close_time(self.day)})")
+        return t
+
+    def prefetch(self) -> None:
+        """Az árfolyamok előtöltése a várakozás elején (a 15:40-es rutin így a gyorsítótárból dolgozik)."""
+        srv = self.srv
+        try:
+            uni = srv.universe()
+            data, _ = srv.load_prices([srv.BENCH] + [s for s in uni if s != srv.BENCH])
+            log.info("előtöltés: %d/%d szimbólum", len(data), len(uni) + 1)
+            if srv.kronos_wanted():                  # a Kronos-előrejelzés is előre (a gyorsítótárba)
+                srv.daily_plan(lambda m: log.info("előtöltés: %s", m))
+        except Exception as e:
+            log.warning("előtöltés sikertelen (a rutin később újrapróbálja): %s", srv._err(e))
+
+    def sleep_until(self, target: dt.datetime) -> None:
+        while True:
+            left = (target - self.now()).total_seconds()
+            if left <= 0:
+                return
+            self.sleep(min(300.0, left))
+
+    def run_fallback(self) -> None:
+        """Ha a LOC megbízást az IB elutasította: a határidőkor (15:45) piacképes limittel küldi újra."""
+        if not self.fallback:
+            return
+        self.notes.append("a LOC megbízás nem volt elérhető: piacképes limit a határidőkor")
+        if self.now() < self.deadline:
+            self.sleep_until(self.deadline)
+        todo, self.fallback = list(self.fallback), []
+        self.deadline = self.deadline + dt.timedelta(minutes=5)     # a tartalék-küldés ablaka
+        self.in_fallback = True
+        for it in todo:
+            if it.status != "átütemezve":
+                it.status = "elutasítva (LOC) -> piacképes limit"
+            if it.kind == "ZÁRÁS":
+                new = self.close(it.symbol, it.why)
+            else:
+                p = next((x for x in self.plan["proposals"] if x["symbol"] == it.symbol), None)
+                new = self.buy(p, float(self.plan["ctx"]["acct"].get("equity_usd") or 0.0)) if p else None
+            if new is not None:
+                new.why = f"{new.why} | tartalék: piacképes limit (a LOC-ot az IB elutasította)".strip(" |")
+
+    # ---- napló és összefoglaló
+    def write_csv(self) -> None:
+        self.naplo.mkdir(parents=True, exist_ok=True)
+        path = self.naplo / "donesek.csv"
+        new = not path.exists()
+        rank = self.plan["rank"] if self.plan else None
+        top = ""
+        if rank is not None and len(rank):
+            top = " ".join(f"{s}({m * 100:+.0f}%)" for s, m in zip(rank["symbol"].head(5), rank["mom"].head(5)))
+        fills = self.fills_since_yesterday()
+        with open(path, "a", newline="", encoding="utf-8-sig" if new else "utf-8") as f:   # BOM: az Excel így ékezethelyes
+            w = csv.writer(f, delimiter=";")
+            if new:
+                w.writerow(CSV_COLS)
+            for it in self.items:
+                w.writerow([str(self.day), top, f"{it.kind} {it.symbol}" + (f" {it.qty} db" if it.qty else ""),
+                            it.order or "", it.status, f"{it.limit:.2f}" if it.limit else "", it.why])
+            for fl in fills:
+                w.writerow([str(self.day), "", f"TELJESÜLÉS {fl['symbol']}", fl["ref"], f"{fl['side']} {fl['shares']:g}",
+                            f"{fl['price']:.2f}", fl["kind"]])
+
+    def fills_since_yesterday(self) -> List[dict]:
+        """A tegnapi záró óta teljesült megbízások (LOC-vételek / -zárások, elsült stopok) az IB végrehajtási
+        listájából. Ami nem a bot vagy a chat záró megbízása volt, az SELL oldalon elsült stopnak számít."""
+        if self._fills is not None:
+            return self._fills
+
+        def fn(ib, ibm):
+            try:
+                ex = ib.reqExecutions()
+            except Exception:
+                ex = ib.fills()
+            out = []
+            for f in ex or []:
+                e = f.execution
+                ref = getattr(e, "orderRef", "") or ""
+                side = "BUY" if str(e.side).upper() in ("BOT", "BUY") else "SELL"
+                if side == "BUY":
+                    kind = "vétel"
+                elif "-ZAR" in ref:
+                    kind = "zárás"
+                elif ref.startswith("BOT-"):
+                    kind = "stop"                    # a bot vételének védő stopja vagy pótolt stop
+                else:
+                    kind = "eladás (chat / TWS - zárás vagy stop)"
+                out.append({"symbol": f.contract.symbol, "side": side, "shares": float(e.shares),
+                            "price": float(e.price), "ref": ref, "kind": kind,
+                            "time": str(getattr(e, "time", "") or getattr(f, "time", ""))})
+            return out
+
+        try:
+            self._fills = self.job(fn, wait=60)
+        except Exception:
+            self._fills = []
+        return self._fills
+
+    def summary(self) -> str:
+        srv = self.srv
+        mode = "PRÓBAÜZEM (dry-run) - semmi nem lett beküldve" if self.dry else "paper számla"
+        L = [f"IBKR paper bot - {self.day} ({srv.CFG.risk_profile}, {mode})"]
+        if self.plan:
+            L.append("Piaci rezsim: " + self.plan["reg"]["text"])
+        for n in self.notes:
+            L.append(f"Megjegyzés: {n}")
+        for a in self.alerts:
+            L.append(f"⚠ {a}")
+        groups = [("ZÁRÁS", "Zárások (LOC, a mai záróáron)"), ("VÉTEL", "Vételek (LOC + GTC védő stop)"),
+                  ("FELTÖLTÉS", "Feltöltések"), ("STOP", "Pótolt védő stopok")]
+        for kind, title in groups:
+            its = [i for i in self.items if i.kind == kind]
+            if not its:
+                continue
+            L.append(f"{title}:")
+            for i in its:
+                desc = i.order or (f"{i.qty} db" + (f" @ {i.limit:.2f}" if i.limit else "") +
+                                   (f", stop {i.stop:.2f}" if i.stop else "") if i.qty else "")
+                L.append(f"- {i.symbol}: {i.status}" + (f" | {desc}" if desc else "") + (f" | {i.why}" if i.why else ""))
+        if not any(i.kind in ("ZÁRÁS", "VÉTEL", "FELTÖLTÉS") for i in self.items):
+            L.append("Ma nem volt zárás vagy vétel.")
+        fills = self.fills_since_yesterday()
+        if fills:
+            L.append("Teljesülések (az IB végrehajtási listája):")
+            for f in fills:
+                L.append(f"- {f['symbol']} {f['side']} {f['shares']:g} @ {f['price']:.2f} ({f['kind']})")
+            stops = [f for f in fills if f["kind"] == "stop"]
+            if stops:
+                L.append("Elsült stopok: " + ", ".join(f"{f['symbol']} {f['shares']:g} @ {f['price']:.2f}" for f in stops))
+        ctx = self.ctx_end or (self.plan or {}).get("ctx")
+        if ctx:
+            a, rk = ctx["acct"], ctx.get("risk") or {}
+            eq = a.get("equity_usd") or 0.0
+            L.append("Pozíciók:" if ctx["positions"] else "Pozíciók: nincs")
+            for k, p in ctx["positions"].items():
+                pnl = (f" ({(p['price'] / p['avg_cost'] - 1) * 100:+.1f}%)" if p.get("avg_cost") and p.get("price")
+                       and p.get("sec") == "STK" else "")
+                L.append(f"- {k}: {p['qty']:g} @ {srv._f(p['price'])} = {srv._f(p.get('value_usd'), 0)} USD{pnl}")
+            L.append(f"Számla: {srv._f(eq, 0)} USD | napi eredmény {srv._pct(rk.get('day_ret'), 2)} "
+                     f"({srv._f(ctx.get('daily_pnl'), 0)} USD) | csúcstól {srv._pct(rk.get('dd'), 1)} | "
+                     f"vészfék: {'BE' if ctx.get('kill') else 'ki'}")
+        return "\n".join(L)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="IBKR paper bot (csak paper számlán)")
+    ap.add_argument("--dry-run", action="store_true", help="próbaüzem: mindent kiszámol, semmit nem küld be")
+    ap.add_argument("--most", action="store_true", help="nem vár a New York-i célidőig")
+    ap.add_argument("--profil", default=os.environ.get("IBKR_BOT_PROFILE", "lendulet"),
+                    help="a bot profilja (mag | momentum | lendulet | kronos); a chat mentett profilját nem írja felül")
+    a = ap.parse_args(argv)
+    cfg = telegram.load_config()
+    tg = telegram.Telegram(cfg)
+    today = dt.datetime.now(idozites.NY).date()
+    setup_logging(today, cfg["token"] if cfg else None)
+    lock = SingleInstance()
+    if not lock.acquire():
+        log.warning("már fut egy bot-példány (bot/bot.lock) - kilépek")
+        return 1
+    bot = None
+    try:
+        srv = load_server(a.profil)
+        bot = Bot(srv, tg, dry_run=a.dry_run, wait=not a.most)
+        return bot.run()
+    except BotAbort as e:
+        log.error("LEÁLLÁS: %s", e)
+        tg.send(f"⛔ IBKR paper bot LEÁLLT ({today}): {e}")
+        return 2
+    except Exception as e:
+        log.error("váratlan hiba: %s", "".join(traceback.format_exception(type(e), e, e.__traceback__))[-2000:])
+        tg.send(f"⛔ IBKR paper bot hiba ({today}): {type(e).__name__}: {e}")
+        return 4
+    finally:
+        lock.release()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
