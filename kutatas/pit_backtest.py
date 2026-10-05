@@ -24,7 +24,7 @@ import tempfile
 import time
 import zlib
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -62,8 +62,11 @@ def check_live_profiles() -> None:
     """A szimulált profilok limitjei egyezzenek a mai szerverével (különben a kutatás mást mérne, mint ami fut)."""
     lv = live_server()
     for name in lv.PROFILE_NAMES:
-        a, b = srv.profile_cfg(name), lv.profile_cfg(name)
+        # a 'kronos' profil a lendulet szabályai + Kronos (a Kronos-részt az Opts.kronos adja, lásd kronos_pit.py)
+        a, b = srv.profile_cfg("lendulet" if name == "kronos" else name), lv.profile_cfg(name)
         for k in lv.RISK_PROFILES[name]:
+            if k == "use_kronos":
+                continue
             if getattr(a, k) != getattr(b, k):
                 raise AssertionError(f"{name}.{k}: kutatás {getattr(a, k)!r} != szerver {getattr(b, k)!r}")
 
@@ -106,6 +109,7 @@ class Panel:
             self.RAM = np.where(vol > 0, self.MOM / vol, np.nan)
         self.MOM12 = (df / df.shift(252) - 1).to_numpy()
         self.SMA200 = df.rolling(200).mean().to_numpy()
+        self.DV = P["dv"]                                      # napi dollárforgalom (a Kronos volumen-bemenetéhez)
         self.DV20 = pd.DataFrame(P["dv"]).rolling(20, min_periods=15).mean().to_numpy()
         pc = np.vstack([self.Cf[:1], self.Cf[:-1]])
         tr = np.fmax.reduce([self.H - self.L, np.abs(self.H - pc), np.abs(self.L - pc)])
@@ -146,6 +150,8 @@ class Opts:
     mc_sims: int = 1000
     sector_limit: bool = True
     corr_limit: bool = True
+    kronos: Optional[dict] = None          # v6.1 'kronos' profil: {"dates": [...], "fc": [{szimb: előrejelzés}], "weight",
+                                           # "exit", "sizing"} - a havi előrejelzéseket a kronos_pit.py készíti
     entry_pool: str = "lim"                # lim (v6.0, mint a napi rutin): csak a tartási határon belülről vesz (forduló napján
                                            # top-N, egyébként top-2N); 3N: a v5.3-ig használt top-3N vételi kör
                                            # határon belülről (top-N a forduló napjain, egyébként top-2N)
@@ -208,6 +214,14 @@ class Sim:
             except ValueError:
                 self.mc_cache[key] = (-1.0, 0.0)
         return self.mc_cache[key]
+
+    def kronos_map(self, t):
+        """A t. napon érvényes (legutóbbi, legfeljebb 40 napos) havi Kronos-előrejelzés {szimbólum: előrejelzés}."""
+        kd = self.o.kronos["dates"]
+        k = int(np.searchsorted(kd, np.datetime64(self.P.dates[t]), side="right")) - 1
+        if k < 0 or (self.P.dates[t] - pd.Timestamp(kd[k])).days > 40:
+            return None
+        return self.o.kronos["fc"][k]
 
     def max_corr(self, j, others, t):
         if not others:
@@ -333,6 +347,7 @@ class Sim:
             order = ej[np.argsort(-sc[ej], kind="stable")]
             lim = c.top_n if rot_day else o.hold_mult * c.top_n
             top_set = set(order[:lim].tolist())
+            kfc = self.kronos_map(t) if o.kronos else None
             # zárások (exit_suggestions)
             for j in list(held_val):
                 why = None
@@ -346,6 +361,8 @@ class Sim:
                     why = "abszolút momentum"
                 elif j not in top_set:
                     why = "rangsor"
+                elif kfc is not None and P.cols[j] in kfc and kfc[P.cols[j]]["exp_ret"] <= o.kronos.get("exit", -0.10):
+                    why = "kronos"
                 if why:
                     pend_exit.add(j)
             # ETF-mag: induláskor megvesszük, és ha 10 pontnál többel eltér a céltól, visszaigazítjuk
@@ -365,7 +382,15 @@ class Sim:
                     slots = min(slots, c.top_n - len(names - {CORE}))
                 chosen = []
                 pool = 3 * c.top_n if o.entry_pool == "3N" else lim
-                for j in order[:pool]:
+                cands = [int(j) for j in order[:pool]]
+                kscale = {}
+                if kfc is not None:                  # 'kronos' profil: momentum + Kronos pontszám, negatív kimarad
+                    lv = live_server()
+                    rr, _ = lv.kronos_rerank([(P.cols[j], float(sc[j])) for j in cands], kfc, o.kronos.get("weight", 0.5))
+                    cands = [P.ci[x] for x, _ in rr]
+                    if o.kronos.get("sizing") == "invvol":
+                        kscale = {P.ci[x]: v for x, v in lv.kronos_size_scale(kfc, [x for x, _ in rr]).items()}
+                for j in cands:
                     if len(chosen) >= max(slots, 0):
                         break
                     j = int(j)
@@ -386,7 +411,8 @@ class Sim:
                             continue
                     px = P.Cf[t, j]
                     stop = self.stop_for(px, P.ATR[t, j])
-                    fr = size_frac(c, eq, px, stop, kelly, exposure, avail, half_now, o.order_cap)
+                    cj = dataclasses.replace(c, max_position_pct=c.max_position_pct * kscale[j]) if j in kscale else c
+                    fr = size_frac(cj, eq, px, stop, kelly, exposure, avail, half_now, o.order_cap)
                     if fr * eq < 1.0:
                         continue
                     exposure += fr * eq

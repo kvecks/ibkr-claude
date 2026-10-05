@@ -13,8 +13,9 @@ def test_24_honapos_backtest(make_env, profil):
     seen = []
     orig = srv._live_period
 
-    def spy_live(data, sectors, closes, opens, lows, i, a, b, ranked, eq, cfg=None, carry=None, new_scale=1.0):
-        r = orig(data, sectors, closes, opens, lows, i, a, b, ranked, eq, cfg=cfg, carry=carry, new_scale=new_scale)
+    def spy_live(data, sectors, closes, opens, lows, i, a, b, ranked, eq, cfg=None, carry=None, new_scale=1.0,
+                 **kw):
+        r = orig(data, sectors, closes, opens, lows, i, a, b, ranked, eq, cfg=cfg, carry=carry, new_scale=new_scale, **kw)
         seen.append((closes.index[a].date(), list(ranked), cfg, r))
         return r
 
