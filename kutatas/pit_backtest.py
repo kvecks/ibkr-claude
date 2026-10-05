@@ -1,0 +1,470 @@
+"""Hosszú távú backtest a v5.1 szerver napi rutinjának szabályaival, választható univerzummal.
+
+Univerzumok:
+  pit      - időpont-helyes S&P 500: minden napon csak az akkori indextagok közül választ (a kiesett papírokkal együtt,
+             amennyire az ingyenes adat engedi - lásd pit_adat.py);
+  current  - a MAI S&P 500 tagok, visszavetítve a múltba (ezt adná a dinamikus univerzum a backtestben: túlélési torzítás);
+  static49 - a szerver 49 papíros fix listája (szintén a mai nyertesek).
+
+A szimuláció napi lépésű, és a napi rutint követi: a jel az i. nap záróárán születik, a végrehajtás az (i+1). nap
+záróárán; zárás a stratégia szabályai szerint (rangsor-puffer top-2N, havi forduló a hónap első 7 napján top-N,
+abszolút momentum, SMA200, védekező rezsim), vészstop / ATR-stop napon belül (rés esetén a nyitóáron), méretezés a
+profil limitjeivel, szektor- és korrelációs limit, félméret-mód feltöltéssel, ETF-mag (SPY) a 'mag' profilban,
+Monte Carlo-szűrő és Kelly (konzervatív/agresszív), backtest-kapu havonta az akkor elérhető 5 év adatából.
+Költség: oldalanként cost_bps_side (6 bp). Tört darabszám (a minimumjutalékot nem modellezi).
+
+Használat:  python kutatas/pit_backtest.py [adatmappa]
+"""
+import dataclasses
+import importlib.util
+import math
+import os
+import sys
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import pit_adat  # noqa: E402
+
+os.environ.setdefault("IBKR_OUT_DIR", str(Path(tempfile.gettempdir()) / "ibkr_research"))
+_spec = importlib.util.spec_from_file_location("srv", HERE.parent / "ibkr_mcp_v5.py")
+srv = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(srv)
+
+BEARS = {  # S&P 500 csúcs -> mélypont (záróárak)
+    "2000-02 dotcom": ("2000-03-24", "2002-10-09"),
+    "2007-09 pénzügyi válság": ("2007-10-09", "2009-03-09"),
+    "2009 momentum-összeomlás (fellendülés)": ("2009-03-09", "2009-09-30"),
+    "2011 nyár": ("2011-04-29", "2011-10-03"),
+    "2018 Q4": ("2018-09-20", "2018-12-24"),
+    "2020 Covid": ("2020-02-19", "2020-03-23"),
+    "2022 kamatemelés": ("2022-01-03", "2022-10-12"),
+}
+
+
+def _ffill(a: np.ndarray, limit=None) -> np.ndarray:
+    return pd.DataFrame(a).ffill(limit=limit).to_numpy()
+
+
+class Panel:
+    def __init__(self, d=None):
+        P, meta = pit_adat.load(d)
+        self.dates = pd.DatetimeIndex(P["dates"])
+        self.cols = list(P["cols"])
+        self.ci = {c: k for k, c in enumerate(self.cols)}
+        self.sec = [meta["sectors"].get(c, "Ismeretlen") for c in self.cols]
+        self.current = set(meta["current"])
+        C0 = P["C"]
+        self.C0 = C0
+        self.Cf = _ffill(C0, 3)
+        self.last = _ffill(C0)
+        self.O, self.H, self.L = P["O"], P["H"], P["L"]
+        self.raw = _ffill(P["raw"], 3)
+        self.member = P["member"]
+        df = pd.DataFrame(self.Cf)
+        lr = np.log(df).diff()
+        self.LR = lr.to_numpy()
+        self.MOM = (df.shift(21) / df.shift(252) - 1).to_numpy()
+        vol = (lr.rolling(252).std() * math.sqrt(252)).to_numpy()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            self.RAM = np.where(vol > 0, self.MOM / vol, np.nan)
+        self.MOM12 = (df / df.shift(252) - 1).to_numpy()
+        self.SMA200 = df.rolling(200).mean().to_numpy()
+        self.DV20 = pd.DataFrame(P["dv"]).rolling(20, min_periods=15).mean().to_numpy()
+        pc = np.vstack([self.Cf[:1], self.Cf[:-1]])
+        tr = np.fmax.reduce([self.H - self.L, np.abs(self.H - pc), np.abs(self.L - pc)])
+        self.ATR = pd.DataFrame(tr).ewm(alpha=1 / 14, adjust=False, ignore_na=True).mean().to_numpy()
+        j = self.ci["SPY"]
+        spy = df[j]
+        self.spy = self.last[:, j]
+        self.regime = (spy > spy.rolling(200).mean()).to_numpy()
+        # dollárforgalom-küszöb: ma 20 M USD (a szerver beállítása); régebben ugyanannyi a tagok mediánjához mérve
+        med = np.array([np.nanmedian(self.DV20[t, self.member[t]]) if self.member[t].any() else np.nan
+                        for t in range(len(self.dates))])
+        self.dv_thr = np.minimum(20e6, 0.0695 * pd.Series(med).ffill().bfill().to_numpy())
+
+    def universe_mask(self, kind: str) -> np.ndarray:
+        if kind == "pit":
+            return self.member
+        if kind == "current":
+            names = self.current
+        elif kind == "static49":
+            names = set(srv.FALLBACK_UNIVERSE)
+        else:
+            raise ValueError(kind)
+        m = np.zeros_like(self.member)
+        for c in names:
+            if c in self.ci and c != "SPY":
+                m[:, self.ci[c]] = True
+        return m
+
+
+@dataclasses.dataclass
+class Opts:
+    universe: str = "pit"
+    start: str = "1997-01-02"
+    end: str = ""
+    equity: float = 100_000.0
+    order_cap: float = float("inf")       # a szerver IBKR_MAX_ORDER_VALUE_USD-je (alap 10 000 USD) - itt kikapcsolva
+    hold_mult: int = 2                     # rangsor-puffer: top-hold_mult*N-ig tartja (a forduló napjain top-N)
+    mc_sims: int = 1000
+    sector_limit: bool = True
+    corr_limit: bool = True
+    entry_pool: str = "3N"                 # 3N: mint a napi rutin (a rangsor első 3N helyéről vesz); lim: csak a tartási
+                                           # határon belülről (top-N a forduló napjain, egyébként top-2N)
+
+
+def size_frac(c, eq, px, stop, kelly_full, exposure, avail, half, order_cap):
+    """A szerver size_position-jének tört darabos megfelelője (a pozíció értéke a számla arányában)."""
+    mpp = c.max_position_pct * (0.5 if half else 1.0)
+    risk_ps = max(px - stop, 0.0)
+    cands = [c.risk_per_trade_pct * px / risk_ps if risk_ps > 0 else 0.0, mpp,
+             c.max_total_exposure_pct / max(1, c.top_n), max(0.0, c.max_total_exposure_pct - exposure / eq),
+             max(0.0, avail) / eq, order_cap / eq]
+    if c.kelly_cap:
+        cands.append(c.kelly_fraction * kelly_full)
+    return max(0.0, min(cands))
+
+
+class Sim:
+    def __init__(self, P: Panel, c, o: Opts):
+        self.P, self.c, self.o = P, c, o
+        self.U = P.universe_mask(o.universe)
+        self.score = P.MOM if c.signal == "mom" else P.RAM
+        self.gate_cache = {}
+        self.mc_cache = {}
+
+    # ---------- segédfüggvények
+    def stop_for(self, px, atr_v):
+        return srv.default_stop(px, atr_v if (atr_v is not None and np.isfinite(atr_v)) else px * 0.02, self.c)
+
+    def gate_ok(self, t):
+        c = self.c
+        if not c.require_gate:
+            return True
+        key = (self.P.dates[t].year, self.P.dates[t].month)
+        if key not in self.gate_cache:
+            P = self.P
+            a = max(0, t - 1259)
+            idx = P.dates[a:t + 1]
+            data, secs = {}, {}
+            for j in np.flatnonzero(self.U[t]):
+                s = pd.Series(P.Cf[a:t + 1, j], index=idx).dropna()
+                if len(s) > 300:
+                    data[P.cols[j]] = pd.DataFrame({"close": s})
+                    secs[P.cols[j]] = P.sec[j]
+            data["SPY"] = pd.DataFrame({"close": pd.Series(P.spy[a:t + 1], index=idx)})
+            g = srv.backtest_momentum(data, secs, cfg=c)
+            self.gate_cache[key] = bool(g.get("ok") and g.get("passed"))
+        return self.gate_cache[key]
+
+    def mc(self, j, t):
+        key = (j, t // 5)
+        if key not in self.mc_cache:
+            P = self.P
+            cl = P.Cf[max(0, t - 300):t + 1, j]
+            cl = cl[np.isfinite(cl)]
+            try:
+                r = srv.monte_carlo(cl, P.ATR[t, j], sims=self.o.mc_sims, seed=zlib.crc32(f"{j}|{t}".encode()),
+                                    cost_rt=2 * self.c.cost_bps_side / 1e4)
+                self.mc_cache[key] = (r["exp_net"], r["kelly_full"])
+            except ValueError:
+                self.mc_cache[key] = (-1.0, 0.0)
+        return self.mc_cache[key]
+
+    def max_corr(self, j, others, t):
+        if not others:
+            return None
+        R = self.P.LR[max(0, t - 125):t + 1]
+        x = R[:, j]
+        best = None
+        for o in others:
+            if o == j or o < 0:
+                continue
+            y = R[:, o]
+            ok = np.isfinite(x) & np.isfinite(y)
+            if ok.sum() < 40:
+                continue
+            cc = np.corrcoef(x[ok], y[ok])[0, 1]
+            if np.isfinite(cc) and (best is None or cc > best):
+                best = cc
+        return best
+
+    # ---------- a szimuláció
+    def run(self):
+        P, c, o = self.P, self.c, self.o
+        srv.apply_profile(c.risk_profile)            # a monte_carlo a globális CFG-t olvassa
+        for f in dataclasses.fields(c):
+            setattr(srv.CFG, f.name, getattr(c, f.name))
+        dates = P.dates
+        t0 = int(dates.searchsorted(pd.Timestamp(o.start)))
+        t1 = int(dates.searchsorted(pd.Timestamp(o.end))) if o.end else len(dates) - 1
+        cost = c.cost_bps_side / 1e4
+        CORE = -1                                     # az ETF-mag (SPY) jelölése
+        cash = o.equity
+        lots = []                                     # {j, sh, entry, stop, t}
+        half = set()                                  # fél méretben vett papírok (feltöltésre várnak)
+        core_sh = 0.0
+        pend_exit, pend_buy = set(), []
+        eq_curve = np.full(len(dates), np.nan)
+        expo_curve = np.full(len(dates), np.nan)
+        npos_curve = np.full(len(dates), np.nan)
+        trades = []
+        fees = 0.0
+        last_reb_month = None
+        for t in range(t0, t1 + 1):
+            # 1) napon belüli stopok (a belépés napja után)
+            keep = []
+            for L_ in lots:
+                j = L_["j"]
+                lo = P.L[t, j]
+                if t > L_["t"] and np.isfinite(lo) and lo <= L_["stop"]:
+                    op = P.O[t, j]
+                    px = min(op, L_["stop"]) if np.isfinite(op) else L_["stop"]
+                    v = L_["sh"] * px
+                    cash += v * (1 - cost)
+                    fees += v * cost
+                    trades.append((dates[t], P.cols[j], "STOP", px / L_["entry"] - 1))
+                else:
+                    keep.append(L_)
+            lots = keep
+            # 2) az előző napi döntések végrehajtása a mai záróáron: előbb zárás, aztán vétel
+            if pend_exit:
+                keep = []
+                for L_ in lots:
+                    if L_["j"] in pend_exit:
+                        px = P.last[t, L_["j"]]
+                        v = L_["sh"] * px
+                        cash += v * (1 - cost)
+                        fees += v * cost
+                        trades.append((dates[t], P.cols[L_["j"]], "EXIT", px / L_["entry"] - 1))
+                    else:
+                        keep.append(L_)
+                lots = keep
+                half -= pend_exit
+                pend_exit = set()
+            for j, value, is_half, kind in pend_buy:
+                if j == CORE:
+                    px = P.spy[t]
+                    dsh = value / px
+                    if dsh < 0:
+                        dsh = max(dsh, -core_sh)
+                    core_sh += dsh
+                    cash -= dsh * px + abs(dsh * px) * cost
+                    fees += abs(dsh * px) * cost
+                    continue
+                px = P.C0[t, j]
+                if not np.isfinite(px) or px <= 0:
+                    continue
+                value = min(value, cash / (1 + cost))
+                if value <= 1.0:
+                    continue
+                sh = value / px
+                cash -= value * (1 + cost)
+                fees += value * cost
+                lots.append({"j": j, "sh": sh, "entry": px, "stop": self.stop_for(px, P.ATR[t - 1, j]), "t": t})
+                if kind == "half":
+                    half.add(j)
+                elif kind == "topup":
+                    half.discard(j)
+                trades.append((dates[t], P.cols[j], kind.upper(), 0.0))
+            pend_buy = []
+            # 3) értékelés a mai záróáron
+            held_val = {}
+            for L_ in lots:
+                held_val[L_["j"]] = held_val.get(L_["j"], 0.0) + L_["sh"] * P.last[t, L_["j"]]
+            core_val = core_sh * P.spy[t]
+            eq = cash + sum(held_val.values()) + core_val
+            eq_curve[t] = eq
+            expo_curve[t] = (sum(held_val.values()) + core_val) / eq if eq > 0 else 0
+            npos_curve[t] = len(held_val)
+            if t >= t1:
+                break
+            # 4) döntés a mai záróár alapján (a holnapi rutin), végrehajtás holnap
+            tn = t + 1
+            rot_day = c.rotation_days > 0 and dates[tn].day <= c.rotation_days
+            reg_ok = bool(P.regime[t])
+            sc = self.score[t]
+            valid = self.U[t] & np.isfinite(P.RAM[t]) & np.isfinite(sc)
+            valid[P.ci["SPY"]] = False
+            liquid = valid & (P.raw[t] >= c.min_price) & (P.DV20[t] >= P.dv_thr[t])
+            elig = liquid.copy()
+            if c.trend_filter:
+                elig &= P.Cf[t] > P.SMA200[t]
+            if c.abs_mom_filter:
+                elig &= P.MOM12[t] > 0
+            ej = np.flatnonzero(elig)
+            order = ej[np.argsort(-sc[ej], kind="stable")]
+            lim = c.top_n if rot_day else o.hold_mult * c.top_n
+            top_set = set(order[:lim].tolist())
+            # zárások (exit_suggestions)
+            for j in list(held_val):
+                why = None
+                if c.regime_filter and not c.regime_half and not reg_ok:
+                    why = "rezsim"
+                elif not valid[j]:
+                    why = "kikerült az univerzumból / nincs adat"
+                elif c.trend_filter and not (P.Cf[t, j] > P.SMA200[t, j]):
+                    why = "SMA200"
+                elif c.abs_mom_filter and not (P.MOM12[t, j] > 0):
+                    why = "abszolút momentum"
+                elif j not in top_set:
+                    why = "rangsor"
+                if why:
+                    pend_exit.add(j)
+            # ETF-mag: induláskor megvesszük, és ha 10 pontnál többel eltér a céltól, visszaigazítjuk
+            if c.core_frac > 0:
+                share = core_val / eq if eq > 0 else 0
+                if core_sh == 0 or abs(share - c.core_frac) > 0.10:
+                    pend_buy.append((CORE, c.core_frac * eq - core_val, False, "core"))
+            # új vételek (run_daily_routine)
+            blocked = (c.regime_filter and not c.regime_half and not reg_ok) or (not self.gate_ok(t))
+            names = set(held_val) | ({CORE} if c.core_frac > 0 else set())
+            half_now = bool(c.regime_filter and c.regime_half and not reg_ok)
+            exposure = sum(held_val.values()) + core_val
+            avail = cash
+            if not blocked:
+                slots = min(c.max_positions - len(names), c.max_new_per_day)
+                if c.core_frac > 0:
+                    slots = min(slots, c.top_n - len(names - {CORE}))
+                chosen = []
+                pool = 3 * c.top_n if o.entry_pool == "3N" else lim
+                for j in order[:pool]:
+                    if len(chosen) >= max(slots, 0):
+                        break
+                    j = int(j)
+                    if j in names:
+                        continue
+                    if o.sector_limit:
+                        sec = P.sec[j]
+                        if sum(1 for x in names | set(chosen) if x >= 0 and P.sec[x] == sec) >= c.max_per_sector:
+                            continue
+                    if o.corr_limit:
+                        cc = self.max_corr(j, list(names) + chosen, t)
+                        if cc is not None and cc >= c.corr_max:
+                            continue
+                    kelly = 1.0
+                    if c.mc_filter or c.kelly_cap:
+                        exp_net, kelly = self.mc(j, t)
+                        if c.mc_filter and exp_net <= 0:
+                            continue
+                    px = P.Cf[t, j]
+                    stop = self.stop_for(px, P.ATR[t, j])
+                    fr = size_frac(c, eq, px, stop, kelly, exposure, avail, half_now, o.order_cap)
+                    if fr * eq < 1.0:
+                        continue
+                    exposure += fr * eq
+                    avail -= fr * eq
+                    chosen.append(j)
+                    pend_buy.append((j, fr * eq, half_now, "half" if half_now else "buy"))
+            # félméret-mód: jó rezsimben feltöltés teljes méretre (topup_proposals)
+            if c.regime_filter and c.regime_half and reg_ok and half and self.gate_ok(t):
+                for j in sorted(half):
+                    if j in pend_exit or j not in held_val:
+                        continue
+                    px = P.Cf[t, j]
+                    stop = self.stop_for(px, P.ATR[t, j])
+                    fr = size_frac(c, eq, px, stop, 1.0, exposure - held_val[j], None if False else float("inf"),
+                                   False, o.order_cap)
+                    add = fr * eq - held_val[j]
+                    if add <= 0:
+                        half.discard(j)
+                        continue
+                    add = min(add, max(0.0, avail - 2.0))
+                    if add <= 1.0:
+                        continue
+                    exposure += add
+                    avail -= add
+                    pend_buy.append((j, add, False, "topup"))
+        sl = slice(t0, t1 + 1)
+        eqs = pd.Series(eq_curve[sl], index=dates[sl])
+        return {"equity": eqs, "expo": pd.Series(expo_curve[sl], index=dates[sl]),
+                "npos": pd.Series(npos_curve[sl], index=dates[sl]), "trades": trades, "fees": fees}
+
+
+def metrics(eq: pd.Series) -> dict:
+    r = eq.pct_change().dropna().to_numpy()
+    pm = srv.perf_metrics(r)
+    yrs = len(r) / 252
+    out = {"CAGR": pm["cagr"], "vol": pm["vol"], "Sharpe": pm["sharpe"], "MaxDD": pm["maxdd"],
+           "Calmar": pm["cagr"] / abs(pm["maxdd"]) if pm["maxdd"] < 0 else float("nan"),
+           "x": float(eq.iloc[-1] / eq.iloc[0]), "years": yrs}
+    return out
+
+
+def window_ret(eq: pd.Series, a: str, b: str) -> float:
+    s = eq.loc[a:b]
+    return float(s.iloc[-1] / s.iloc[0] - 1) if len(s) > 1 else float("nan")
+
+
+def window_dd(eq: pd.Series, a: str, b: str) -> float:
+    s = eq.loc[a:b]
+    return float((s / s.cummax() - 1).min()) if len(s) > 1 else float("nan")
+
+
+def bench_curves(P: Panel, start: str, end: str = ""):
+    idx = P.dates
+    t0 = int(idx.searchsorted(pd.Timestamp(start)))
+    t1 = int(idx.searchsorted(pd.Timestamp(end))) if end else len(idx) - 1
+    spy = pd.Series(P.spy[t0:t1 + 1], index=idx[t0:t1 + 1])
+    # egyenlő súlyú PIT S&P 500 (napi újrasúlyozás, az előző napi tagsággal)
+    R = np.vstack([np.full((1, P.C0.shape[1]), np.nan), np.diff(P.last, axis=0) / P.last[:-1]])
+    m = P.member.copy()
+    m[:, P.ci["SPY"]] = False
+    prev = np.vstack([m[:1], m[:-1]])
+    Rm = np.where(prev & np.isfinite(R), R, np.nan)
+    ew = np.nanmean(Rm[t0 + 1:t1 + 1], axis=1)
+    ew = pd.Series(np.r_[1.0, np.cumprod(1 + np.nan_to_num(ew))], index=idx[t0:t1 + 1])
+    return {"SPY": spy / spy.iloc[0], "EW S&P 500 (PIT)": ew}
+
+
+def summarize(name: str, eq: pd.Series) -> dict:
+    m = metrics(eq)
+    row = {"változat": name, **{k: m[k] for k in ("CAGR", "vol", "Sharpe", "MaxDD", "Calmar", "x")}}
+    for k, (a, b) in BEARS.items():
+        row[k] = window_ret(eq, a, b)
+    return row
+
+
+def run_profile(P: Panel, profile: str, o: Opts, **over):
+    c = srv.profile_cfg(profile)
+    for k, v in over.items():
+        setattr(c, k, v)
+    t = time.time()
+    res = Sim(P, c, o).run()
+    res["secs"] = time.time() - t
+    return res
+
+
+def fmt_table(rows) -> str:
+    df = pd.DataFrame(rows).set_index("változat")
+    pct = [c for c in df.columns if c not in ("Sharpe", "Calmar", "x")]
+    out = df.copy()
+    for c in df.columns:
+        if c in pct:
+            out[c] = df[c].map(lambda v: f"{v * 100:+.1f}%" if pd.notna(v) else "n/a")
+        elif c == "x":
+            out[c] = df[c].map(lambda v: f"{v:.1f}x")
+        else:
+            out[c] = df[c].map(lambda v: f"{v:.2f}")
+    return out.to_string()
+
+
+if __name__ == "__main__":
+    P = Panel(sys.argv[1] if len(sys.argv) > 1 else None)
+    rows = []
+    o = Opts()
+    for k, s in bench_curves(P, o.start).items():
+        rows.append(summarize(k, s))
+    for prof in ("momentum", "lendulet", "mag"):
+        for uni in ("pit", "current", "static49"):
+            r = run_profile(P, prof, dataclasses.replace(o, universe=uni))
+            rows.append(summarize(f"{prof} / {uni}", r["equity"]))
+            print(f"{prof}/{uni}: {r['secs']:.0f} mp", file=sys.stderr)
+    print(fmt_table(rows))
