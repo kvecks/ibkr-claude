@@ -11,7 +11,9 @@ záróárán; zárás a stratégia szabályai szerint (rangsor-puffer top-2N, ha
 abszolút momentum, SMA200, védekező rezsim), vészstop / ATR-stop napon belül (rés esetén a nyitóáron), méretezés a
 profil limitjeivel, szektor- és korrelációs limit, félméret-mód feltöltéssel, ETF-mag (SPY) a 'mag' profilban,
 Monte Carlo-szűrő és Kelly (konzervatív/agresszív), backtest-kapu havonta az akkor elérhető 5 év adatából.
-Költség: oldalanként cost_bps_side (6 bp). Tört darabszám (a minimumjutalékot nem modellezi).
+Költség: oldalanként cost_bps_side (6 bp). Tört darabszám (a minimumjutalékot nem modellezi). Kis számla mód
+(Opts.small, lásd kisszamla.py): egész darab a tényleges árfolyamon, IBKR Pro fix díj + 3 bp csúszás, a
+megfizethetetlen jelölt kihagyása.
 
 Használat:  python kutatas/pit_backtest.py [adatmappa]
 """
@@ -150,11 +152,29 @@ class Opts:
     mc_sims: int = 1000
     sector_limit: bool = True
     corr_limit: bool = True
-    kronos: Optional[dict] = None          # v6.1 'kronos' profil: {"dates": [...], "fc": [{szimb: előrejelzés}], "weight",
-                                           # "exit", "sizing"} - a havi előrejelzéseket a kronos_pit.py készíti
+    kronos: Optional[dict] = None          # Kronos-szűrő (v6.2): {"dates": [...], "fc": [{szimb: {"exp_ret": ...}}]}; a 12-1
+                                           # momentum első 30 vehető jelöltjéből az előrejelzés szerinti alsó 30% nem
+                                           # vehető (a szerver kronos_filter-e); lásd kronos_ertekeles.py
+    off: Optional[np.ndarray] = None       # válságvédelem (2. lépcső): off[t] igaz = KINT a t. nap zárója alapján
+                                           # (minden tartott papír zárása, vétel és feltöltés tilos; lásd valsagvedelem.py)
+    off_core_hold: bool = False            # KINT alatt a mag-profil ETF-magját sem igazítja vissza (mint az élő szerver)
+    small: bool = False                    # kis számla: egész darab a tényleges (nem korrigált) árfolyamon, IBKR Pro fix díj
+                                           # (0,005 USD/db, min. 1 USD, max. a kötés 1%-a) + slip_bps csúszás oldalanként a
+                                           # 6 bp helyett; a megfizethetetlen jelölt (1 db drágább a célértéknél) már a
+                                           # döntésnél kimarad, és a következő jön (mint a szerver size_position-je)
+    slip_bps: float = 3.0
+    small_whole: bool = True               # kis számla: egész darab (False: tört darab, de IBKR-díjjal - a díjhatás
+                                           # és a kerekítés hatásának szétválasztásához)
     entry_pool: str = "lim"                # lim (v6.0, mint a napi rutin): csak a tartási határon belülről vesz (forduló napján
                                            # top-N, egyébként top-2N); 3N: a v5.3-ig használt top-3N vételi kör
                                            # határon belülről (top-N a forduló napjain, egyébként top-2N)
+
+
+def ibkr_fee(n: int, px: float) -> float:
+    """IBKR Pro fix díj: 0,005 USD/db, min. 1 USD, max. a kötés értékének 1%-a (mint a szerver commission_usd-je)."""
+    if n <= 0:
+        return 0.0
+    return min(max(1.0, 0.005 * n), 0.01 * n * px)
 
 
 def size_frac(c, eq, px, stop, kelly_full, exposure, avail, half, order_cap):
@@ -262,6 +282,37 @@ class Sim:
         npos_curve = np.full(len(dates), np.nan)
         trades = []
         fees = 0.0
+        small, slip = o.small, o.slip_bps / 1e4
+        st = {"commission": 0.0, "slippage": 0.0, "orders": 0, "min_fee_orders": 0, "unaffordable": 0,
+              "unaffordable_names": [], "topup_too_small": 0}
+        jspy = P.ci["SPY"]
+        core_n = 0                                    # kis számla: az ETF-mag tényleges darabszáma
+
+        def act_px(tt, j, adj):
+            """Az adott napi korrigált árnak megfelelő tényleges (tőzsdei) ár."""
+            a, r = P.Cf[tt, j], P.raw[tt, j]
+            return adj * r / a if (np.isfinite(a) and np.isfinite(r) and a > 0 and r > 0) else adj
+
+        def fee_of(n, pa):
+            f = ibkr_fee(n, pa)
+            if f > 0:
+                st["commission"] += f
+                st["orders"] += 1
+                if 0.005 * n < 1.0 and f >= 1.0 - 1e-12:
+                    st["min_fee_orders"] += 1
+            return f
+
+        def sell_net(tt, j, sh, adj_px):
+            """Eladás: (a számlára jutó összeg, költség)."""
+            v = sh * adj_px
+            if not small:
+                return v * (1 - cost), v * cost
+            pa = act_px(tt, j, adj_px)
+            n = max(1, int(round(v / pa))) if pa > 0 else 1
+            f = fee_of(n, pa) + v * slip
+            st["slippage"] += v * slip
+            return v - f, f
+
         for t in range(t0, t1 + 1):
             # 1) napon belüli stopok (a belépés napja után)
             keep = []
@@ -271,9 +322,9 @@ class Sim:
                 if t > L_["t"] and np.isfinite(lo) and lo <= L_["stop"]:
                     op = P.O[t, j]
                     px = min(op, L_["stop"]) if np.isfinite(op) else L_["stop"]
-                    v = L_["sh"] * px
-                    cash += v * (1 - cost)
-                    fees += v * cost
+                    net, f = sell_net(t, j, L_["sh"], px)
+                    cash += net
+                    fees += f
                     trades.append((dates[t], P.cols[j], "STOP", px / L_["entry"] - 1))
                 else:
                     keep.append(L_)
@@ -284,9 +335,9 @@ class Sim:
                 for L_ in lots:
                     if L_["j"] in pend_exit:
                         px = P.last[t, L_["j"]]
-                        v = L_["sh"] * px
-                        cash += v * (1 - cost)
-                        fees += v * cost
+                        net, f = sell_net(t, L_["j"], L_["sh"], px)
+                        cash += net
+                        fees += f
                         trades.append((dates[t], P.cols[L_["j"]], "EXIT", px / L_["entry"] - 1))
                     else:
                         keep.append(L_)
@@ -296,6 +347,21 @@ class Sim:
             for j, value, is_half, kind in pend_buy:
                 if j == CORE:
                     px = P.spy[t]
+                    if small:                         # egész darab SPY a tényleges áron
+                        pa = act_px(t, jspy, px)
+                        dn = int(value / pa)
+                        dn = max(dn, -core_n)
+                        if dn > 0:
+                            dn = min(dn, int(max(0.0, cash - 1.0) / (pa * (1 + slip))))
+                        if dn == 0:
+                            continue
+                        core_n += dn
+                        core_sh += dn * pa / px
+                        f = fee_of(abs(dn), pa) + abs(dn) * pa * slip
+                        st["slippage"] += abs(dn) * pa * slip
+                        cash -= dn * pa + f
+                        fees += f
+                        continue
                     dsh = value / px
                     if dsh < 0:
                         dsh = max(dsh, -core_sh)
@@ -306,12 +372,26 @@ class Sim:
                 px = P.C0[t, j]
                 if not np.isfinite(px) or px <= 0:
                     continue
-                value = min(value, cash / (1 + cost))
-                if value <= 1.0:
-                    continue
-                sh = value / px
-                cash -= value * (1 + cost)
-                fees += value * cost
+                if small:                             # value = célérték (USD); darabszám a mai (végrehajtási) áron
+                    pa = act_px(t, j, px)
+                    n = value / pa
+                    if n * pa * (1 + slip) + ibkr_fee(n, pa) > cash:
+                        n = max(0.0, cash - max(1.0, 0.005 * n)) / (pa * (1 + slip))
+                    n = int(n + 1e-9) if o.small_whole else n
+                    if n <= 0 or n * pa < 1.0:
+                        continue
+                    f = fee_of(n, pa) + n * pa * slip
+                    st["slippage"] += n * pa * slip
+                    cash -= n * pa + f
+                    fees += f
+                    sh = n * pa / px
+                else:
+                    value = min(value, cash / (1 + cost))
+                    if value <= 1.0:
+                        continue
+                    sh = value / px
+                    cash -= value * (1 + cost)
+                    fees += value * cost
                 lots.append({"j": j, "sh": sh, "entry": px, "stop": self.stop_for(px, P.ATR[t - 1, j]), "t": t})
                 if kind == "half":
                     half.add(j)
@@ -348,10 +428,13 @@ class Sim:
             lim = c.top_n if rot_day else o.hold_mult * c.top_n
             top_set = set(order[:lim].tolist())
             kfc = self.kronos_map(t) if o.kronos else None
+            off_now = o.off is not None and bool(o.off[t])
             # zárások (exit_suggestions)
             for j in list(held_val):
                 why = None
-                if c.regime_filter and not c.regime_half and not reg_ok:
+                if off_now:
+                    why = "piaci kiszállás"
+                elif c.regime_filter and not c.regime_half and not reg_ok:
                     why = "rezsim"
                 elif not valid[j]:
                     why = "kikerült az univerzumból / nincs adat"
@@ -361,17 +444,15 @@ class Sim:
                     why = "abszolút momentum"
                 elif j not in top_set:
                     why = "rangsor"
-                elif kfc is not None and P.cols[j] in kfc and kfc[P.cols[j]]["exp_ret"] <= o.kronos.get("exit", -0.10):
-                    why = "kronos"
                 if why:
                     pend_exit.add(j)
             # ETF-mag: induláskor megvesszük, és ha 10 pontnál többel eltér a céltól, visszaigazítjuk
-            if c.core_frac > 0:
+            if c.core_frac > 0 and not (off_now and o.off_core_hold):
                 share = core_val / eq if eq > 0 else 0
                 if core_sh == 0 or abs(share - c.core_frac) > 0.10:
                     pend_buy.append((CORE, c.core_frac * eq - core_val, False, "core"))
             # új vételek (run_daily_routine)
-            blocked = (c.regime_filter and not c.regime_half and not reg_ok) or (not self.gate_ok(t))
+            blocked = (c.regime_filter and not c.regime_half and not reg_ok) or (not self.gate_ok(t)) or off_now
             names = set(held_val) | ({CORE} if c.core_frac > 0 else set())
             half_now = bool(c.regime_filter and c.regime_half and not reg_ok)
             exposure = sum(held_val.values()) + core_val
@@ -383,13 +464,9 @@ class Sim:
                 chosen = []
                 pool = 3 * c.top_n if o.entry_pool == "3N" else lim
                 cands = [int(j) for j in order[:pool]]
-                kscale = {}
-                if kfc is not None:                  # 'kronos' profil: momentum + Kronos pontszám, negatív kimarad
-                    lv = live_server()
-                    rr, _ = lv.kronos_rerank([(P.cols[j], float(sc[j])) for j in cands], kfc, o.kronos.get("weight", 0.5))
-                    cands = [P.ci[x] for x, _ in rr]
-                    if o.kronos.get("sizing") == "invvol":
-                        kscale = {P.ci[x]: v for x, v in lv.kronos_size_scale(kfc, [x for x, _ in rr]).items()}
+                if kfc is not None:                  # Kronos-szűrő: a 30 jelölt alsó 30%-a nem vehető
+                    excl, _ = live_server().kronos_filter([P.cols[j] for j in order[:30]], kfc)
+                    cands = [j for j in cands if P.cols[j] not in excl]
                 for j in cands:
                     if len(chosen) >= max(slots, 0):
                         break
@@ -411,16 +488,24 @@ class Sim:
                             continue
                     px = P.Cf[t, j]
                     stop = self.stop_for(px, P.ATR[t, j])
-                    cj = dataclasses.replace(c, max_position_pct=c.max_position_pct * kscale[j]) if j in kscale else c
-                    fr = size_frac(cj, eq, px, stop, kelly, exposure, avail, half_now, o.order_cap)
+                    fr = size_frac(c, eq, px, stop, kelly, exposure, avail, half_now, o.order_cap)
                     if fr * eq < 1.0:
                         continue
+                    if small:                         # a megfizethetetlen jelölt (1 db > célérték) kimarad
+                        pa = act_px(t, j, px)
+                        if o.small_whole and pa > fr * eq:
+                            st["unaffordable"] += 1
+                            st["unaffordable_names"].append((str(dates[t].date()), P.cols[j], round(pa, 2),
+                                                             round(fr * eq, 2)))
+                            continue
+                        if o.small_whole:             # a kerekítés a döntésnél is látszik (mint a szerver javaslata)
+                            fr = int(fr * eq / pa) * pa / eq
                     exposure += fr * eq
                     avail -= fr * eq
                     chosen.append(j)
                     pend_buy.append((j, fr * eq, half_now, "half" if half_now else "buy"))
             # félméret-mód: jó rezsimben feltöltés teljes méretre (topup_proposals)
-            if c.regime_filter and c.regime_half and reg_ok and half and self.gate_ok(t):
+            if c.regime_filter and c.regime_half and reg_ok and half and self.gate_ok(t) and not off_now:
                 for j in sorted(half):
                     if j in pend_exit or j not in held_val:
                         continue
@@ -435,13 +520,19 @@ class Sim:
                     add = min(add, max(0.0, avail - 2.0))
                     if add <= 1.0:
                         continue
+                    if small and o.small_whole:
+                        pa = act_px(t, j, px)
+                        if int(add / pa) < 1:         # egy darab sem fér bele: nincs feltöltés
+                            st["topup_too_small"] += 1
+                            continue
+                        add = int(add / pa) * pa
                     exposure += add
                     avail -= add
                     pend_buy.append((j, add, False, "topup"))
         sl = slice(t0, t1 + 1)
         eqs = pd.Series(eq_curve[sl], index=dates[sl])
         return {"equity": eqs, "expo": pd.Series(expo_curve[sl], index=dates[sl]),
-                "npos": pd.Series(npos_curve[sl], index=dates[sl]), "trades": trades, "fees": fees}
+                "npos": pd.Series(npos_curve[sl], index=dates[sl]), "trades": trades, "fees": fees, "stats": st}
 
 
 def metrics(eq: pd.Series) -> dict:

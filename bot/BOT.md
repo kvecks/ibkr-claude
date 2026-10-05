@@ -29,6 +29,29 @@ A bot minden New York-i kereskedési napon magától futtatja a szerver (`ibkr_m
 A LOC megbízások **legkésőbb 15:45-ig** (rövidített napon 12:45-ig) mennek ki, és a mai záróáron teljesülnek. Ha az IB
 a LOC típust nem fogadja el, a bot 15:45-kor piacképes limittel küldi újra.
 
+## Piaci szabály (válságvédelem, v6.2)
+
+- **KINT:** ha a SPY 5%-nál mélyebben az SMA200 alá zár, a következő napi futás:
+  - minden momentum-pozícióra LOC-eladást küld (a mai záróáron);
+  - törli a függő vételeket;
+  - KINT alatt nem vesz.
+- **BENT újra:** ha a SPY az SMA200 fölé zár, a következő futás újra vesz a rangsor elejéről.
+- **Telegram:**
+  - állapotváltáskor azonnali üzenet: mi történt (SPY, SMA200, arány), mit csinál a bot és melyik záróáron, és mi
+    kell a visszatéréshez;
+  - a napi összefoglalóban egy sor, pl. „Piaci szabály: BENT - a kiszállásig még 4,1% esés kell”;
+  - szintén a napi összefoglalóban: a számla hozama az indulás óta, a SPY árfolyamához mérve (osztalék nélkül). Az
+    alap az első valódi futás napja; új alaphoz (pl. a paper számla visszaállítása után) töröld a `"start"` kulcsot a
+    `bot/naplo/allapot.json` fájlból.
+- **Hatókör:** KINT alatt csak a stratégia papírjait adja el. A kézzel tartott egyéb papírokhoz (pl. GLD, VOO) és
+  az ETF-maghoz nem nyúl.
+- **Vészfék (kill switch):**
+  - bekapcsoláskor azonnali üzenet;
+  - amíg aktív, naponta emlékeztető: visszaesés a csúcstól, a piaci szabály állapota, hány napja aktív, és a
+    teendő;
+  - kikapcsolni csak te tudod, a chatben a jelszóval. A bot soha nem kapcsolja ki, és jelszót nem kér.
+- **Részletek:** `kutatas/VALSAGVEDELEM.md`.
+
 ## Biztonsági szabályok
 
 - **Paper-zár:** csak akkor kereskedik, ha a port **7497 vagy 4002**, ÉS a számlaszám **„DU”-val** kezdődik.

@@ -74,6 +74,7 @@ def load_server(tmp_path, monkeypatch):
         m = importlib.util.module_from_spec(spec)
         sys.modules[name] = m
         spec.loader.exec_module(m)
+        m.KRONOS_VERDICT_FILE = out / "kronos_ertekeles.json"     # alapból nincs értékelés: a Kronos-szűrő zárva
         loaded.append((name, m))
         return m
 

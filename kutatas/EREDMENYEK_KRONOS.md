@@ -2,6 +2,8 @@
 
 *2026-10-05*
 
+> **v6.2:** a Kronos értékelése és az előre rögzített döntési szabály a [KRONOS.md](KRONOS.md)-ben van (rang-IC a tiszta időszakon). Az itt leírt súlyozott rangsor, Kronos-zárás és inverz volatilitású méretezés kikerült a döntésből; a `kronos` profilban a Kronos csak szűrőként élhet, és csak ha az értékelés átment.
+
 ## Röviden
 
 - **A Kronos valódi előrejelzésével itt nem futott backtest.** A Kronos súlyai a Hugging Face-en vannak, és ebből a

@@ -1,5 +1,9 @@
 """A 'kronos' profil időpont-helyes vizsgálata (S&P 500 a kiesett papírokkal, mint a pit_backtest.py).
 
+v6.2: ez a v6.1-es stratégiaszintű összevetés. A pit_backtest.Sim Kronos-horga azóta az előre rögzített szűrőt
+modellezi (a 30 jelöltből az alsó 30% nem vehető); a v6.1-es súlyozás, zárás és méretezés kikerült a döntésből. A
+Kronos értékelése és a döntési szabály: kronos_ertekeles.py és KRONOS.md (rang-IC a tiszta időszakon).
+
 Két lépés:
   1) havi Kronos-előrejelzések a jelöltekre (ez a lassú rész, csak torch-csal és a súlyokkal megy):
        python kutatas/kronos_pit.py cache --modell small --tol 2015-01-01

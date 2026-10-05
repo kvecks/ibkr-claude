@@ -13,6 +13,9 @@ import pytest
 
 from conftest import PROXY_VARS, SERVER
 
+VERSION_SERVER = next(line.split('"')[1] for line in SERVER.read_text(encoding="utf-8").splitlines()
+                      if line.startswith("VERSION = "))
+
 MEGMARADT = {"status", "check_balance", "get_stock_price", "market_news", "start_daily_routine",
              "daily_routine_status", "prepare_proposal_order", "prepare_order", "prepare_close_position",
              "confirm_order", "order_status", "cancel_order", "reconcile", "activate_kill_switch",
@@ -112,7 +115,7 @@ def test_mcp_szerver_opcionalis_csomagok_nelkul(mcp_proc, tmp_path):
     m = mcp_proc
     init = m.send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                  "clientInfo": {"name": "teszt", "version": "1"}})
-    assert "v6.1" in (init.get("instructions") or "")
+    assert f"v{VERSION_SERVER}" in (init.get("instructions") or "")
     m.send("notifications/initialized", notify=True)
     names = {t["name"] for t in m.send("tools/list")["tools"]}
     assert names == MEGMARADT
@@ -126,7 +129,7 @@ def test_mcp_szerver_opcionalis_csomagok_nelkul(mcp_proc, tmp_path):
     assert "hibával állt le" in rut and "Hiányzó csomag" in rut, rut
     m.close()
     assert m.p.returncode == 0, "".join(m.err[-30:])
-    assert any("IBKR Quant MCP v6.1 indul" in line for line in m.err)
+    assert any(f"IBKR Quant MCP v{VERSION_SERVER} indul" in line for line in m.err)
 
 
 def test_parancssor_opcionalis_csomagok_nelkul(tmp_path):

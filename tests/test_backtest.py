@@ -50,7 +50,8 @@ def test_24_honapos_backtest(make_env, profil):
 
 def test_backtest_vedekezo_rezsimben_fel_meret(make_env):
     # a szintetikus piacon a számla gyorsan nő: a megbízásonkénti USD-limit ne legyen a szűk keresztmetszet
-    e = make_env("lendulet", day=NAP, spy="medve", env={"IBKR_MAX_ORDER_VALUE_USD": "1e9"})
+    # az 1. lépcső önmagában (mély esés, a 2. lépcső - piaci kiszállás - kikapcsolva)
+    e = make_env("lendulet", day=NAP, spy="valsag", env={"IBKR_MAX_ORDER_VALUE_USD": "1e9", "IBKR_MARKET_EXIT": "0"})
     srv = e.srv
     r = srv.window_backtest(e.data, srv.FALLBACK_UNIVERSE, months=24, equity_usd=20_000, cfg=srv.profile_cfg("lendulet"))
     assert r["ok"]

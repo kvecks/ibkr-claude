@@ -23,7 +23,8 @@ def _frame(idx: pd.DatetimeIndex, logret: np.ndarray, last_px: float, volume_usd
 def market(universe: Dict[str, str], end: dt.date, days: int = 820, spy: str = "bika",
            seed: int = 7) -> Dict[str, pd.DataFrame]:
     """{szimbólum: OHLCV} a SPY-jal együtt, az `end` napig (bezárólag).
-    spy='bika': a SPY a 200 napos átlaga fölött; spy='medve': az utolsó ~3 hónapban a 200 napos átlag alá esik."""
+    spy='bika': a SPY a 200 napos átlaga fölött; spy='medve': az utolsó ~3 hónapban enyhén a 200 napos átlag alá esik
+    (0,95 és 1,00 x SMA200 közé: félméret, de a piaci kiszállás még nem); spy='valsag': mélyen az átlag alá (KINT)."""
     idx = pd.bdate_range(end=pd.Timestamp(end), periods=days)
     rng = np.random.default_rng(seed)
     out: Dict[str, pd.DataFrame] = {}
@@ -42,6 +43,8 @@ def market(universe: Dict[str, str], end: dt.date, days: int = 820, spy: str = "
         out[s] = _frame(idx, r, last_px=60.0 + 3.0 * i)
     r = np.full(days, 0.12 / 252.0) + 0.001 * rng.standard_normal(days)
     if spy == "medve":
+        r[-70:] = -0.25 / 252.0
+    elif spy == "valsag":
         r[-70:] = -0.90 / 252.0
     out["SPY"] = _frame(idx, r, last_px=500.0, volume_usd=20e9)
     return out
