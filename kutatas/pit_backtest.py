@@ -152,6 +152,8 @@ class Opts:
     corr_limit: bool = True
     kronos: Optional[dict] = None          # v6.1 'kronos' profil: {"dates": [...], "fc": [{szimb: előrejelzés}], "weight",
                                            # "exit", "sizing"} - a havi előrejelzéseket a kronos_pit.py készíti
+    off: Optional[np.ndarray] = None       # válságvédelem (2. lépcső): off[t] igaz = KINT a t. nap zárója alapján
+                                           # (minden tartott papír zárása, vétel és feltöltés tilos; lásd valsagvedelem.py)
     entry_pool: str = "lim"                # lim (v6.0, mint a napi rutin): csak a tartási határon belülről vesz (forduló napján
                                            # top-N, egyébként top-2N); 3N: a v5.3-ig használt top-3N vételi kör
                                            # határon belülről (top-N a forduló napjain, egyébként top-2N)
@@ -348,10 +350,13 @@ class Sim:
             lim = c.top_n if rot_day else o.hold_mult * c.top_n
             top_set = set(order[:lim].tolist())
             kfc = self.kronos_map(t) if o.kronos else None
+            off_now = o.off is not None and bool(o.off[t])
             # zárások (exit_suggestions)
             for j in list(held_val):
                 why = None
-                if c.regime_filter and not c.regime_half and not reg_ok:
+                if off_now:
+                    why = "piaci kiszállás"
+                elif c.regime_filter and not c.regime_half and not reg_ok:
                     why = "rezsim"
                 elif not valid[j]:
                     why = "kikerült az univerzumból / nincs adat"
@@ -371,7 +376,7 @@ class Sim:
                 if core_sh == 0 or abs(share - c.core_frac) > 0.10:
                     pend_buy.append((CORE, c.core_frac * eq - core_val, False, "core"))
             # új vételek (run_daily_routine)
-            blocked = (c.regime_filter and not c.regime_half and not reg_ok) or (not self.gate_ok(t))
+            blocked = (c.regime_filter and not c.regime_half and not reg_ok) or (not self.gate_ok(t)) or off_now
             names = set(held_val) | ({CORE} if c.core_frac > 0 else set())
             half_now = bool(c.regime_filter and c.regime_half and not reg_ok)
             exposure = sum(held_val.values()) + core_val
@@ -420,7 +425,7 @@ class Sim:
                     chosen.append(j)
                     pend_buy.append((j, fr * eq, half_now, "half" if half_now else "buy"))
             # félméret-mód: jó rezsimben feltöltés teljes méretre (topup_proposals)
-            if c.regime_filter and c.regime_half and reg_ok and half and self.gate_ok(t):
+            if c.regime_filter and c.regime_half and reg_ok and half and self.gate_ok(t) and not off_now:
                 for j in sorted(half):
                     if j in pend_exit or j not in held_val:
                         continue

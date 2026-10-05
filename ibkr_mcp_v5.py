@@ -1,5 +1,5 @@
 """
-IBKR Quant MCP szerver  -  v6.1  (momentum-profilok, egyszerű magyar parancsok, opcionális Kronos-előrejelzés)
+IBKR Quant MCP szerver  -  v6.2  (momentum-profilok, válságvédelem, egyszerű magyar parancsok, opcionális Kronos)
 
 Önállóan futó MCP szerver az Interactive Brokers (TWS / IB Gateway) mellé. A Claude Desktop ezt a fájlt indítja.
 
@@ -17,8 +17,10 @@ ALAPELVEK
 STRATÉGIA (mindhárom profilban): nyers 12-1 hónapos momentum az S&P 500 tagjai között, csak pozitív 12 havi hozamú
 papír (abszolút momentum), egyenlő súly, 45%-os vészstop a belépési ártól (GTC), havi forduló (a hónap első 7 napján
 a rangsor első N helyéről kieső papírra zárást javasol, utána a top-2N puffer számít), és csak a tartási határon belülről
-vesz (forduló napján top-N, egyébként top-2N). Piaci szűrő félméretben: ha a SPY a 200 napos átlaga alatt van, az új
-pozíciók fél méretűek; amikor a SPY ismét fölé kerül, a napi rutin javasolja a feltöltést.
+vesz (forduló napján top-N, egyébként top-2N). Kétlépcsős piaci szabály: (1) ha a SPY a 200 napos átlaga alatt van,
+az új pozíciók fél méretűek, fölötte a napi rutin feltöltést javasol; (2) válságvédelem (v6.2): ha a SPY 0,95 x SMA200
+alá zár, KINT - minden momentum-pozícióra zárás a következő záróáron, nincs vétel -, és csak SMA200 fölötti zárásnál
+BENT újra (hiszterézis, a teljes SPY-előzmény végigjátszásából). Részletek: kutatas/VALSAGVEDELEM.md.
   Profilok:  mag (alapértelmezett) - a számla fele kézzel vett S&P 500 UCITS ETF (pl. CSPX, VUAA), a fele 5 papír;
              momentum - 5 papír a teljes számlán;  lendulet - 3 papír, papíronként a számla harmada;
              kronos (kísérleti, v6.1) - a lendulet szabályai, de a jelöltek sorrendjét a momentum és a Kronos előrejelző
@@ -60,6 +62,12 @@ VÁLTOZÁSOK
     profilban mutatja a Kronos-oszlopokat (ha be van kapcsolva), de döntést csak a 'kronos' profilban befolyásolnak.
     Ha a torch / a modell hiányzik, a letöltés hibás vagy időtúllépés van, a szerver és a rutin változatlanul fut,
     és jelzi, hogy a Kronos nem érhető el. Eredmények és korlátok: kutatas/EREDMENYEK_KRONOS.md.
+  - v6.2 (válságvédelem): a piaci szabály 2. lépcsője (market_exit_state; IBKR_MARKET_EXIT=0 kikapcsolja,
+    IBKR_MARKET_EXIT_BELOW / _ABOVE a küszöbök). KINT: zárási javaslat minden momentum-pozícióra („piaci kiszállás”),
+    a vételi kapu tilt, nincs feltöltés, a napi rutin törli a szerver függő vételeit; állapotváltáskor naplóbejegyzés
+    (MARKET_EXIT_ON / OFF) és state/market_exit.json. Látszik a status, a napi rutin, a PDF, a profil-leírások és a
+    parancsok között; a run_backtest is modellezi. Időpont-helyes teszt 1997-2026 (lendulet): 20,7% / -66% helyett
+    22,8% / -50% (kutatas/VALSAGVEDELEM.md).
   - Paper bot (bot/ibkr_bot.py, leírás: bot/BOT.md): minden kereskedési napon 15:40-kor (New York) automatikusan
     futtatja ezt a stratégiát, KIZÁRÓLAG paper számlán, ugyanazzal a kockázati kapuval; ehhez a napi rutin döntési
     része külön függvény lett (daily_plan), a vételi méretezés közös (proposal_order), a végrehajtás pedig más
@@ -123,16 +131,18 @@ try:                                              # mcp >= 2.0
 except ImportError:                               # mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer
 
-VERSION = "6.1"
+VERSION = "6.2"
 SERVER_INSTRUCTIONS = (
-    "IBKR kvant szerver v6.1 (profilok: mag, momentum, lendulet, kronos). Vétel csak két lépésben: a prepare_proposal_order "
+    "IBKR kvant szerver v6.2 (profilok: mag, momentum, lendulet, kronos). Vétel csak két lépésben: a prepare_proposal_order "
     "(a napi rutin javaslatából) vagy a prepare_order ad egy tokent, majd a confirm_order(token, phrase) küldi be. A "
     "jelszót (phrase) mindig a felhasználónak kell begépelnie a chatbe; soha ne töltsd ki helyette, és ne találd ki. "
     "Ugyanez a jelszó kell a profilváltáshoz (set_risk_profile) és a vészfék kikapcsolásához. Rövid parancsok: "
     "„rutin” = start_daily_routine; „javaslatok” = daily_routine_status; „vétel 1” = prepare_proposal_order(1); "
     "„zárás NVDA” = prepare_close_position('NVDA'); „profil lendület” = set_risk_profile('lendulet', jelszó); "
     "„backtest 24” = run_backtest(24); „státusz” = status; „vészfék” = activate_kill_switch; „kronos NVDA” = "
-    "kronos_elorejelzes('NVDA'); „kronos rangsor” = kronos_rangsor. A Kronos-eszközök és a 'kronos' profil backtestje "
+    "kronos_elorejelzes('NVDA'); „kronos rangsor” = kronos_rangsor. Piaci szabály: ha a SPY 5%-nál mélyebben az "
+    "SMA200 alá zár (KINT), minden momentum-pozícióra zárási javaslat jön, és vétel nincs, amíg a SPY az SMA200 fölé "
+    "nem zár; a status és a napi rutin kiírja az állapotot. A Kronos-eszközök és a 'kronos' profil backtestje "
     "hosszan futhat: ha „Fut” választ adnak, pár perc múlva ugyanazzal a hívással kérdezd le. A napi rutin csak "
     "javasol, nem vásárol. A confirm_order token nélkül a legutóbb előkészített megbízásra vonatkozik. Ha a "
     "felhasználó azt kérdezi, mit mondhat, használd a parancsok eszközt."
@@ -231,6 +241,10 @@ class Config:
     kronos_timeout: float = _envf("IBKR_KRONOS_TIMEOUT", 900.0)  # a rutin Kronos-lépésének felső korlátja (mp)
     kronos_sizing: str = field(default_factory=lambda: os.environ.get("IBKR_KRONOS_SIZING", "").strip().lower())
     use_kronos: bool = False                                     # csak a 'kronos' profil kapcsolja be
+    # v6.2 válságvédelem (a piaci szabály 2. lépcsője): SPY < below x SMA200 -> KINT, SPY > above x SMA200 -> BENT
+    market_exit: bool = field(default_factory=lambda: os.environ.get("IBKR_MARKET_EXIT", "1").strip() != "0")
+    market_exit_below: float = _envf("IBKR_MARKET_EXIT_BELOW", 0.95)
+    market_exit_above: float = _envf("IBKR_MARKET_EXIT_ABOVE", 1.00)
 
 
 CFG = Config()
@@ -347,6 +361,8 @@ def strategy_text(c: Optional["Config"] = None) -> str:
             + (f"; havi forduló: a hónap első {c.rotation_days} napján top-{c.top_n}, egyébként top-{2 * c.top_n} puffer"
                if c.rotation_days > 0 else "")
             + (f"; ETF-mag: a számla {c.core_frac * 100:.0f}%-a" if c.core_frac > 0 else "")
+            + (f"; piaci kiszállás: ha a SPY {c.market_exit_below:.2f} x SMA200 alá zár, minden pozíció zárása, új vétel "
+               f"csak az SMA200 fölötti zárás után" if c.market_exit else "")
             + (f"; Kronos: a jelöltek sorrendje {(1 - c.kronos_weight) * 100:.0f}% momentum + "
                f"{c.kronos_weight * 100:.0f}% Kronos-előrejelzés ({c.kronos_horizon} nap), negatív várható hozamút "
                f"nem vesz, {c.kronos_exit * 100:+.0f}% alatt zárást javasol" if c.use_kronos else ""))
@@ -376,6 +392,10 @@ def profile_summary(c: Optional["Config"] = None) -> str:
         f"- egy részvény max. a számla {c.max_position_pct * 100:.0f}%-a; összes kitettség max. {c.max_total_exposure_pct * 100:.0f}%",
         f"- egy ügylet max. vesztesége (a stopig): a számla {c.risk_per_trade_pct * 100:.1f}%-a",
         f"- max. {c.max_positions} pozíció, naponta max. {c.max_new_per_day} új, szektoronként max. {c.max_per_sector}",
+        ("- piaci szabály: 1. lépcső - SPY < SMA200: az új pozíciók fél méretűek; 2. lépcső (válságvédelem) - ha a SPY "
+         f"{c.market_exit_below:.2f} x SMA200 alá zár: KINT (minden momentum-pozíció zárása a következő záróáron, nincs "
+         f"vétel), és csak {c.market_exit_above:.2f} x SMA200 fölötti zárásnál BENT újra"
+         if c.market_exit else "- piaci szabály: csak az 1. lépcső (a válságvédelem kikapcsolva: IBKR_MARKET_EXIT=0)"),
         f"- veszteségfék: napi -{c.max_daily_loss_pct * 100:.0f}%, heti -{c.max_weekly_loss_pct * 100:.0f}%, "
         f"csúcsról -{c.max_drawdown_pct * 100:.0f}% -> automatikus kill switch",
         f"- méretezés: a profil limitjeiből (egyenlő súly, max. pozícióméret, kockázat/trade, kitettség, fedezet), "
@@ -1907,6 +1927,173 @@ def market_regime(data: Dict[str, pd.DataFrame]) -> dict:
                     + ("kockázatvállalós (long engedett)" if ok else "védekező (az új pozíciók fél méretűek)")}
 
 
+# ---- v6.2: válságvédelem (a piaci szabály 2. lépcsője) ---------------------------------------------------------------
+MARKET_EXIT_FILE = STATE_DIR / "market_exit.json"
+MARKET_EXIT_MIN_DAYS = 400                 # ennél rövidebb SPY-előzményből nem számol (ismeretlen állapot)
+MARKET_EXIT_MAX_STALE = 3                  # ennyi kereskedési napnál régebbi utolsó gyertya: ismeretlen állapot
+_MX_MEMO: Dict[str, Any] = {"key": None, "val": None}
+
+
+def market_exit_states(close, below: float = 0.95, above: float = 1.00, n: int = 200) -> Tuple[np.ndarray, np.ndarray]:
+    """A 2. lépcső állapotgépe a SPY napi záróárain (osztalékkal korrigált, csak lezárt gyertyák). (off, arány):
+    off[t] igaz = KINT a t. nap zárója után. SMA: az utolsó n záró átlaga a t. nappal bezárólag. BENT kezdőállapot;
+    BENT -> KINT, ha záró < below x SMA; KINT -> BENT, ha záró > above x SMA (szigorú egyenlőtlenségek, hiszterézis).
+    Amíg nincs n nap, az állapot BENT marad."""
+    c = np.asarray(close, dtype=float)
+    s = pd.Series(c).rolling(n, min_periods=n).mean().to_numpy()
+    off = np.zeros(len(c), dtype=bool)
+    ratio = np.full(len(c), np.nan)
+    state = False
+    for t in range(len(c)):
+        if np.isfinite(c[t]) and np.isfinite(s[t]) and s[t] > 0:
+            ratio[t] = c[t] / s[t]
+            if not state and c[t] < below * s[t]:
+                state = True
+            elif state and c[t] > above * s[t]:
+                state = False
+        off[t] = state
+    return off, ratio
+
+
+def _last_closed_session(now: Optional[dt.datetime] = None) -> dt.date:
+    """Az utolsó lezárt kereskedési nap (16:20 után a mai, egyébként az előző)."""
+    n = now or ny_now()
+    d = n.date()
+    if d.weekday() < 5 and d not in NYSE_HOLIDAYS and n.time() >= dt.time(16, 20):
+        return d
+    d -= dt.timedelta(days=1)
+    while d.weekday() >= 5 or d in NYSE_HOLIDAYS:
+        d -= dt.timedelta(days=1)
+    return d
+
+
+def _trading_days_between(a: dt.date, b: dt.date) -> int:
+    """Hány kereskedési nap van a után, b-vel bezárólag (a < b esetén)."""
+    k, d = 0, a
+    while d < b:
+        d += dt.timedelta(days=1)
+        if d.weekday() < 5 and d not in NYSE_HOLIDAYS:
+            k += 1
+    return k
+
+
+def market_exit_state(data: Optional[Dict[str, pd.DataFrame]] = None, record: bool = True,
+                      c: Optional["Config"] = None) -> dict:
+    """A piaci szabály (2. lépcső) mai állapota a teljes elérhető SPY-előzmény végigjátszásából.
+    {"enabled", "known", "out", "since", "asof", "spy", "sma200", "ratio", "to_exit", "to_reentry", "text", "warn"}
+    to_exit: a kiszállásig szükséges esés (BENT-nél), to_reentry: a visszatéréshez szükséges emelkedés (KINT-nél),
+    mindkettő a mai SMA200-hoz mérve, törtként. Ismeretlen, ha nincs SPY-adat, kevesebb mint 400 nap van, vagy az
+    utolsó gyertya 3 kereskedési napnál régebbi - ilyenkor nincs új vétel és nincs kényszereladás."""
+    c = c or CFG
+    out = {"enabled": bool(c.market_exit), "known": False, "out": False, "since": None, "asof": None, "spy": None,
+           "sma200": None, "ratio": None, "to_exit": None, "to_reentry": None, "text": "", "warn": ""}
+    if not c.market_exit:
+        out["text"] = "Piaci szabály (2. lépcső): kikapcsolva (IBKR_MARKET_EXIT=0)"
+        return out
+    df = (data or {}).get(BENCH)
+    if df is None:
+        try:
+            d2, _ = load_prices([BENCH], use_ib=False)    # gyorsítótár / Yahoo - IB-hívás nélkül (a munkaszálon is)
+            df = d2.get(BENCH)
+        except Exception as e:
+            out["warn"] = f"a SPY-adat nem tölthető be ({type(e).__name__})"
+    if df is None or not len(df):
+        out["warn"] = out["warn"] or "nincs SPY-adat"
+    elif len(df) < MARKET_EXIT_MIN_DAYS:
+        out["warn"] = f"csak {len(df)} napi SPY-gyertya van (legalább {MARKET_EXIT_MIN_DAYS} kell)"
+    else:
+        last = df.index[-1].date()
+        stale = _trading_days_between(last, _last_closed_session())
+        if stale > MARKET_EXIT_MAX_STALE:
+            out["warn"] = f"a SPY utolsó gyertyája ({last}) {stale} kereskedési napja nem frissült"
+    if out["warn"]:
+        out["text"] = (f"Piaci szabály (2. lépcső): ISMERETLEN - {out['warn']}; óvatosságból nincs új vétel, és nincs "
+                       "kényszereladás")
+        return out
+    key = (str(df.index[-1].date()), len(df), float(df["close"].iloc[-1]), c.market_exit_below, c.market_exit_above)
+    if _MX_MEMO["key"] == key:
+        res = dict(_MX_MEMO["val"])
+    else:
+        closes = df["close"].astype(float).values
+        off, ratio = market_exit_states(closes, c.market_exit_below, c.market_exit_above)
+        now_out = bool(off[-1])
+        k = len(off) - 1
+        while k > 0 and off[k - 1] == now_out:
+            k -= 1
+        spy = float(closes[-1])
+        sma = float(np.mean(closes[-200:]))
+        res = {"known": True, "out": now_out, "since": str(df.index[k].date()), "asof": str(df.index[-1].date()),
+               "spy": spy, "sma200": sma, "ratio": float(ratio[-1]),
+               "to_exit": None if now_out else max(0.0, 1.0 - c.market_exit_below * sma / spy),
+               "to_reentry": max(0.0, c.market_exit_above * sma / spy - 1.0) if now_out else None,
+               "_off": {str(d.date()): bool(o) for d, o in zip(df.index[-30:], off[-30:])}}
+        _MX_MEMO.update(key=key, val=dict(res))
+    out.update(res)
+    out["text"] = market_exit_text(out, c)
+    if record:
+        out["warn"] = _market_exit_record(out)
+    out.pop("_off", None)
+    return out
+
+
+def market_exit_text(m: dict, c: Optional["Config"] = None) -> str:
+    c = c or CFG
+    if not m.get("enabled"):
+        return "Piaci szabály (2. lépcső): kikapcsolva (IBKR_MARKET_EXIT=0)"
+    if not m.get("known"):
+        return m.get("text") or "Piaci szabály (2. lépcső): ISMERETLEN"
+    tail = f"(SPY {m['spy']:.2f}, SMA200 {m['sma200']:.2f}, arány {m['ratio']:.3f}; {m['asof']} záró)"
+    if m["out"]:
+        return (f"Piaci szabály: KINT {m['since']} óta - a visszatéréshez a SPY-nak az SMA200 fölé kell zárnia, ehhez "
+                f"kb. {m['to_reentry'] * 100:.1f}% emelkedés kell {tail}")
+    return (f"Piaci szabály: BENT - a kiszállásig (SPY < {c.market_exit_below:.2f} x SMA200) még kb. "
+            f"{m['to_exit'] * 100:.1f}% esés kell {tail}")
+
+
+def _market_exit_record(m: dict) -> str:
+    """Állapotváltáskor naplóbejegyzés (MARKET_EXIT_ON / OFF) és mentés a state/market_exit.json-ba. Mérvadó a
+    végigjátszás; ha a fájl ellentmond neki, figyelmeztetést ad vissza."""
+    warn = ""
+    try:
+        with state_tx():
+            old = _read_json(MARKET_EXIT_FILE, {})
+            old = old if isinstance(old, dict) else {}
+            if old.get("asof") and "out" in old:
+                replay = (m.get("_off") or {}).get(str(old["asof"]))
+                if replay is not None and bool(replay) != bool(old["out"]):
+                    warn = (f"a state/market_exit.json szerint {old['asof']}-én {'KINT' if old['out'] else 'BENT'} volt, "
+                            f"a végigjátszás szerint {'KINT' if replay else 'BENT'} - a végigjátszást követem")
+                    log.warning("piaci szabály: %s", warn)
+            if old.get("out") is None or bool(old.get("out")) != m["out"]:
+                if old.get("out") is not None or m["out"]:
+                    journal("MARKET_EXIT_ON" if m["out"] else "MARKET_EXIT_OFF", since=m["since"], spy=m["spy"],
+                            sma200=m["sma200"], ratio=m["ratio"])
+                    log.warning("piaci szabály: %s", "KINT (kiszállás)" if m["out"] else "BENT (visszatérés)")
+            if old.get("out") != m["out"] or old.get("asof") != m["asof"]:
+                _write_json(MARKET_EXIT_FILE, {"out": m["out"], "since": m["since"], "asof": m["asof"],
+                                               "ratio": m["ratio"], "updated": dt.datetime.now().isoformat(timespec="seconds")})
+    except Exception:
+        log.exception("market_exit.json")
+    return warn
+
+
+def market_exit_reason(m: dict, c: Optional["Config"] = None) -> str:
+    c = c or CFG
+    return (f"piaci kiszállás: a SPY {(1 - c.market_exit_below) * 100:.0f}%-nál mélyebben az SMA200 alatt, "
+            f"{m.get('since')} óta")
+
+
+def market_exit_blocks(m: Optional[dict]) -> Optional[str]:
+    """A vételi kapu blokkoló oka a piaci szabály miatt (None = enged)."""
+    if not m or not m.get("enabled"):
+        return None
+    if not m.get("known"):
+        return f"a piaci szabály állapota ismeretlen ({m.get('warn') or 'nincs adat'}) - óvatosságból nincs új vétel"
+    if m.get("out"):
+        return f"{market_exit_reason(m)} - KINT állapotban új vétel és feltöltés tilos"
+    return None
+
+
 def max_correlation(sym: str, others: List[str], data: Dict[str, pd.DataFrame], window: int = 126
                     ) -> Tuple[Optional[float], Optional[str]]:
     """A jelölt legnagyobb korrelációja (napi log-hozam, ~6 hónap) a meglévő / tervezett pozíciókkal."""
@@ -2173,7 +2360,8 @@ def build_context(ib, ibm, symbol: Optional[str] = None, need_pnl: bool = True) 
     risk = loss_metrics(acct, st, pnl)
     _maybe_auto_kill(risk)
     ctx: Dict[str, Any] = {"acct": acct, "positions": positions, "orders": orders, "state": st, "risk": risk,
-                           "daily_pnl": pnl, "kill": kill_active(), "paper_ok": _paper_ok(acct)}
+                           "daily_pnl": pnl, "kill": kill_active(), "paper_ok": _paper_ok(acct),
+                           "market": market_exit_state()}           # v6.2: a piaci szabály (IB-hívás nélkül számol)
     if symbol:
         c = _qualify(ib, ibm, symbol)
         ctx["contract"] = c
@@ -2292,6 +2480,10 @@ def risk_check_buy(order: dict, ctx: dict, checks: Optional[dict] = None) -> Tup
     sym = str(order.get("symbol", "")).upper().strip()
     qty, lim, stop = order.get("qty"), _fnum(order.get("limit")), (_fnum(order.get("stop"), 0.0) or 0.0)
     _basic_checks(ctx, sym, r)
+    if "market" in ctx:
+        mb = market_exit_blocks(ctx["market"])
+        if mb:
+            r.append(mb)
     if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
         r.append("a darabszám pozitív egész kell legyen")
     if lim is None or lim <= 0:
@@ -2941,6 +3133,11 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
     ok_mask = ok_mask & ((closes / closes.shift(252) - 1) > 0)
     spy = data[BENCH]["close"].reindex(idx).ffill()
     regime = (spy > spy.rolling(200).mean()).values.astype(bool)
+    off = np.zeros(len(idx), dtype=bool)            # v6.2: a piaci szabály 2. lépcsője (KINT) a teljes SPY-előzményből
+    if cf.market_exit:
+        sfull = data[BENCH]["close"].astype(float)
+        o_full, _ = market_exit_states(sfull.values, cf.market_exit_below, cf.market_exit_above)
+        off = pd.Series(o_full, index=sfull.index).reindex(idx).ffill().fillna(False).values.astype(bool)
     rets = closes.pct_change()
     cost = cf.cost_bps_side / 1e4
     top = cf.top_n
@@ -2973,9 +3170,18 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
         prev = picks
         # 2) szerver: mint élesben - védekező rezsimben csak az ÚJ pozíció fél méretű, a megtartott papír a korábbi
         # méretén marad; jó rezsimben minden pozíció teljes méretű (élesben a napi rutin ilyenkor javasolja a feltöltést)
-        live = _live_period(data, sectors, closes, opens, lows, i, a, b, ranked, eq, cfg=cf,
+        mx_day = None
+        if off[i]:                                   # KINT a jel napján: nincs pozíció a periódusban (készpénz)
+            ranked_live, b_live = [], b
+        else:                                        # ha közben KINT lesz: zárás a jel utáni nap záróárán
+            ranked_live, b_live = ranked, b
+            hit = next((t for t in range(a, b) if off[t]), None)
+            if hit is not None:
+                b_live, mx_day = hit + 1, str(idx[hit].date())
+        live = _live_period(data, sectors, closes, opens, lows, i, a, b_live, ranked_live, eq, cfg=cf,
                             carry=None if regime[i] else carry, new_scale=1.0 if regime[i] else 0.5, pos_scale=pos_scale)
-        carry = {q["symbol"]: q["scale"] for q in live["positions"] if not q["stopped"]}
+        carry = {q["symbol"]: q["scale"] for q in live["positions"] if not q["stopped"]} if b_live == b and not off[i] \
+            else {}
         if cf.core_frac > 0:                           # ETF-mag (a SPY-jal közelítve), egyszeri vétel, költség nélkül
             core_r = float(spy.iloc[b] / spy.iloc[a] - 1)
             live["ret"] += cf.core_frac * core_r
@@ -2984,12 +3190,13 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
         periods.append({"signal_date": str(idx[i].date()), "entry_date": str(idx[a].date()), "exit_date": str(idx[b].date()),
                         "regime_ok": bool(regime[i]), "picks": picks,
                         "pick_rets": {s: float(closes[s].iloc[b] / closes[s].iloc[a] - 1) for s in picks},
-                        "sig_ret": float(np.prod(1 + d) - 1), "live": live, **({"kronos": kinfo} if kinfo else {})})
+                        "sig_ret": float(np.prod(1 + d) - 1), "live": live, "market_out": bool(off[i]),
+                        "market_exit_day": mx_day, **({"kronos": kinfo} if kinfo else {})})
     a0 = first_sig + lag
     path = np.cumprod(1 + np.asarray(sig_days)) if sig_days else np.ones(1)
     out = {"ok": True, "months": months, "lag": lag, "equity": float(equity_usd), "days": T - a0,
            "profile": cf.risk_profile, "top_n": top, "fees": float(sum(p["live"]["fees"] for p in periods)),
-           "settings": strategy_text(cf), "core_frac": cf.core_frac,
+           "settings": strategy_text(cf), "core_frac": cf.core_frac, "market_exit": bool(cf.market_exit),
            "signal_date": str(idx[first_sig].date()), "start": str(idx[a0].date()), "end": str(idx[T].date()),
            "sig_total": float(path[-1] - 1), "sig_maxdd": float((path / np.maximum.accumulate(path) - 1).min()),
            "live_total": eq / float(equity_usd) - 1, "live_pnl": eq - float(equity_usd),
@@ -3022,7 +3229,10 @@ def _backtest_text(r: dict, src_note: str, eq_src: str) -> str:
     for p in r["periods"]:
         lv = p["live"]
         head = (f"- jel {p['signal_date']} (belépés {p['entry_date']}, kilépés {p['exit_date']}): "
-                f"rezsim {'long engedett' if p['regime_ok'] else 'VÉDEKEZŐ, az új pozíciók fél méretűek'}")
+                f"rezsim {'long engedett' if p['regime_ok'] else 'VÉDEKEZŐ, az új pozíciók fél méretűek'}"
+                + (" | piaci szabály: KINT - nincs pozíció" if p.get("market_out") else "")
+                + (f" | piaci kiszállás: jel {p['market_exit_day']}, zárás a következő záróáron"
+                   if p.get("market_exit_day") else ""))
         L.append(head)
         if p["picks"]:
             L.append("  jel: " + ", ".join(f"{s} {p['pick_rets'][s] * 100:+.1f}%" for s in p["picks"])
@@ -3064,6 +3274,11 @@ def _backtest_text(r: dict, src_note: str, eq_src: str) -> str:
           "- Félméret-mód: védekező rezsimben az új pozíció fél méretű, a megtartott változatlan; a rezsim javulásakor a "
           "szimuláció a következő fordulón teljes méretre tölti fel (élesben ezt a napi rutin javasolja).",
           "- Vételi kör: csak a tartási határon belülről (a havi forduló napjain top-N, egyébként top-2N), mint a napi rutin.",
+          ("- Piaci szabály (2. lépcső): ha a SPY 0,95 x SMA200 alá zár, a pozíciók a következő záróáron zárulnak, és "
+           f"KINT alatt nincs vétel ({sum(1 for p in r['periods'] if p.get('market_out'))} hónap volt KINT, "
+           f"{sum(1 for p in r['periods'] if p.get('market_exit_day'))} hónapban hónap közben szállt ki). Egyszerűsítés: "
+           "a visszatérés a következő havi fordulón történik (élesben a BENT jelzés utáni napi rutin már vesz)."
+           if r.get("market_exit") else "- Piaci szabály (2. lépcső): kikapcsolva."),
           "- Nincs benne: gyorsjelentés-tiltás, napi/heti veszteséglimit, napi max. új pozíció (a vételek több napra "
           "oszolhatnak), valamint a tényleges kitöltési árak eltérése."]
     if r.get("core_frac"):
@@ -3387,7 +3602,7 @@ def topup_proposals(ctx: dict, data: Dict[str, pd.DataFrame], reg: dict, exits: 
         hp = {s: v for s, v in hp.items() if s in live}
     st = ctx.get("state") or {}
     if (not hp or not reg.get("known") or not reg.get("ok") or ctx.get("kill")
-            or int(st.get("trades", 0)) >= CFG.max_trades_per_day):
+            or int(st.get("trades", 0)) >= CFG.max_trades_per_day or market_exit_blocks(ctx.get("market"))):
         return []
     acct = ctx.get("acct") or {}
     eqv = acct.get("equity_usd") or 0.0
@@ -3543,10 +3758,16 @@ def daily_plan(progress=lambda m: None) -> dict:
         ctx_err = _err(e)
     blockers: List[str] = []
     half_now = not reg.get("ok")                    # SPY < SMA200 (vagy ismeretlen): az új pozíciók fél méretűek
+    mkt = market_exit_state(data)                   # v6.2: a piaci szabály 2. lépcsője (a rutin saját SPY-adatából)
+    if ctx is not None:
+        ctx["market"] = mkt
     if ctx is None:
         blockers.append(f"a számla nem érhető el: {ctx_err}")
     elif ctx["kill"]:
         blockers.append("KILL SWITCH aktív")
+    mb = market_exit_blocks(mkt)
+    if mb:
+        blockers.append(mb)
     proposals: List[dict] = []
     skipped: List[Tuple[str, str]] = []
     issues: List[str] = []
@@ -3642,7 +3863,7 @@ def daily_plan(progress=lambda m: None) -> dict:
     return {"uni": uni, "syms": syms, "data": data, "src": src, "missing": missing, "cnt": cnt, "reg": reg,
             "rank": rank, "ctx": ctx, "ctx_err": ctx_err, "blockers": blockers, "proposals": proposals,
             "skipped": skipped, "issues": issues, "exits": exits, "pool": pool, "kr_fc": kr_fc, "kr_note": kr_note,
-            "kr_used": kr_used, "half_now": half_now}
+            "kr_used": kr_used, "half_now": half_now, "market": mkt}
 
 
 def run_daily_routine(progress=lambda m: None) -> str:
@@ -3651,6 +3872,15 @@ def run_daily_routine(progress=lambda m: None) -> str:
     blockers, proposals, skipped, issues, exits, pool = (P[k] for k in ("blockers", "proposals", "skipped", "issues",
                                                                          "exits", "pool"))
     kr_fc, kr_note, kr_used = P["kr_fc"], P["kr_note"], P["kr_used"]
+    mkt = P["market"]
+    cancelled: List[str] = []
+    if mkt.get("out") and ctx is not None and exposure_info(ctx)["pending_usd"] > 0:
+        try:                                        # v6.2: KINT alatt a szerver függő vételi megbízásai törlődnek
+            done, foreign = ib_job(cancel_buy_orders)
+            cancelled = done + [f"{x} (NEM törölhető innen, töröld TWS-ben)" for x in foreign]
+            journal("MARKET_EXIT_CANCEL_BUYS", done=done, foreign=foreign)
+        except Exception as e:
+            cancelled = [f"a függő vételek törlése nem sikerült: {_err(e)}"]
     payload = {"created": time.time(), "asof": _asof_key(), "items": proposals, "blockers": blockers}
     with state_tx():
         _write_json(PROPOSALS_FILE, payload)
@@ -3658,7 +3888,8 @@ def run_daily_routine(progress=lambda m: None) -> str:
     progress("PDF jelentés")
     pdf = None
     try:
-        pdf = _routine_pdf(reg, rank, proposals, skipped, blockers, ctx, issues, cnt, missing, exits, kr_fc, kr_note)
+        pdf = _routine_pdf(reg, rank, proposals, skipped, blockers, ctx, issues, cnt, missing, exits, kr_fc, kr_note,
+                           mkt)
     except Exception:
         log.exception("PDF hiba")
     # ---- összefoglaló szöveg
@@ -3667,7 +3898,10 @@ def run_daily_routine(progress=lambda m: None) -> str:
          f"Adat: {len(data)}/{len(syms)} szimbólum (" + ", ".join(f"{k}: {v}" for k, v in cnt.items()) + ")"
          + (f" | hiányzik: {', '.join(missing[:8])}" if missing else ""),
          "Piaci rezsim: " + reg["text"],
+         mkt["text"] + (f" | FIGYELEM: {mkt['warn']}" if mkt.get("warn") and mkt.get("known") else ""),
          f"Stratégia: {strategy_text()}"]
+    if cancelled:
+        L.append("Piaci kiszállás - függő vételi megbízások: " + "; ".join(cancelled))
     if _PROFILE_NOTE[0]:
         L.append(f"FIGYELEM: {_PROFILE_NOTE[0]}")
     if kronos_wanted():
@@ -3762,6 +3996,10 @@ def core_note(ctx: dict) -> str:
         return (f"ETF-mag: nincs. A profil szerint a számla {CFG.core_frac * 100:.0f}%-a (~{_f(CFG.core_frac * eqv, 0)} USD) "
                 "egy S&P 500 UCITS ETF-ben lenne (pl. CSPX vagy VUAA); ezt kézzel vedd meg a TWS-ben.")
     share = val / eqv
+    mout = bool((ctx.get("market") or {}).get("out"))
+    if mout and share < CFG.core_frac - 0.10:      # v6.2: KINT alatt a magot nem javasoljuk visszatölteni
+        return (f"ETF-mag: a számla {share * 100:.0f}%-a (cél {CFG.core_frac * 100:.0f}%) - a piaci szabály KINT, "
+                "ezért most nem javaslom a visszatöltését; a magot kézzel kezeled, a szerver nem nyúl hozzá")
     return (f"ETF-mag: a számla {share * 100:.0f}%-a (cél {CFG.core_frac * 100:.0f}%)"
             + (" - érdemes visszaigazítani a célhoz" if abs(share - CFG.core_frac) > 0.10 else ""))
 
@@ -3772,8 +4010,10 @@ LEGACY_SLEEVE = {"SOXL", "UPRO", "TLT", "TQQQ", "SQQQ", "SPXU", "SOXS"}   # a v5
 def exit_suggestions(ctx: dict, rank: pd.DataFrame, reg: dict, uni: Dict[str, str]) -> List[Tuple[str, str]]:
     """Mely pozíciókat zárná a stratégia: negatív lett a 12 havi hozama, kiesett a rangsor első 2×N helyéről (puffer
     a felesleges forgás ellen; a havi forduló napjain az első N helyről), kikerült a dinamikus univerzumból (S&P 500);
-    opciónál a közeli lejárat."""
+    opciónál a közeli lejárat. v6.2: ha a piaci szabály KINT, minden momentum-pozíció (az ETF-mag kivételével)."""
     out: List[Tuple[str, str]] = []
+    mkt = ctx.get("market") or {}
+    mout = bool(CFG.market_exit and mkt.get("known") and mkt.get("out"))
     ok = eligible_rank(rank)
     lim, strict = exit_rank_limit()
     top_set = set(ok["symbol"].head(lim)) if len(ok) else set()
@@ -3801,15 +4041,19 @@ def exit_suggestions(ctx: dict, rank: pd.DataFrame, reg: dict, uni: Dict[str, st
         elif s in LEGACY_SLEEVE and s not in uni and s not in core_symbol_set():
             why.append("a v6.0-ban megszűnt tőkeáttételes profil (agressziv_alpha / tokeattetes_mag) része volt - "
                        "ha nem szándékosan tartod, zárd")
+        if mout and s not in core_symbol_set():
+            why.insert(0, market_exit_reason(mkt))
         if why:
             out.append((s, "; ".join(why)))
     return out
 
 
 def _routine_pdf(reg, rank, proposals, skipped, blockers, ctx, issues, cnt, missing, exits=None, kr_fc=None,
-                 kr_note="") -> str:
+                 kr_note="", mkt=None) -> str:
     B: List[tuple] = [("h", "Összefoglaló")]
     B.append(("p", f"Piaci rezsim: {reg['text']}"))
+    if mkt:
+        B.append(("p", mkt["text"]))
     B.append(("p", f"Profil: {CFG.risk_profile} - {strategy_text()}"))
     if _PROFILE_NOTE[0]:
         B.append(("p", f"FIGYELEM: {_PROFILE_NOTE[0]}"))
@@ -3940,10 +4184,20 @@ def _buy_text(order: dict, ctx: dict, warns: List[str], tok: str, extra: str = "
             "Claude: a jelszót kérd a felhasználótól, ne töltsd ki helyette.")
 
 
+def _warm_spy() -> None:
+    """A SPY napi adatának betöltése a gyorsítótárba (az IB-munkaszálon a piaci szabály IB-hívás nélkül számol)."""
+    if CFG.market_exit:
+        try:
+            load_prices([BENCH])
+        except Exception as e:
+            log.warning("SPY-adat: %s", e)
+
+
 @_tool
 def status() -> str:
     """Teljes állapot: számla, napi/heti eredmény, drawdown, limitek, pozíciók piaci értéken, védő stopok,
-    nyitott megbízások, figyelmeztetések, kill switch, napi rutin."""
+    nyitott megbízások, figyelmeztetések, kill switch, napi rutin, piaci szabály."""
+    _warm_spy()
     ctx = ib_job(lambda ib, ibm: build_context(ib, ibm))
     a, rk, st = ctx["acct"], ctx["risk"], ctx["state"]
     ex = exposure_info(ctx)
@@ -3961,6 +4215,8 @@ def status() -> str:
         L.append(f"FIGYELEM: {_PROFILE_NOTE[0]}")
     if st.get("note"):
         L.append(f"FIGYELEM: {st['note']}")
+    m = ctx.get("market") or market_exit_state()
+    L.append(m["text"] + (f" | FIGYELEM: {m['warn']}" if m.get("warn") and m.get("known") else ""))
     if kronos_wanted():
         L.append(kronos_status_text())
     if a.get("account_problem"):
@@ -4153,6 +4409,7 @@ def prepare_proposal_order(proposal_no: int) -> str:
     if item.get("kind") not in (None, "feltöltés"):
         return "Ez a javaslat egy korábbi verzió napi rutinjából származik. Futtasd újra: start_daily_routine."
     sym = item["symbol"]
+    _warm_spy()
     ctx = ib_job(lambda ib, ibm: build_context(ib, ibm, sym))
     q = ctx.get("quote") or {}
     ref = q.get("ask") or q.get("last")
@@ -4189,6 +4446,7 @@ def prepare_order(symbol: str, qty: int, limit: float, stop: float) -> str:
     if q_int != qty or q_int <= 0:
         return "A darabszám pozitív egész szám kell legyen."
     order = {"symbol": sym, "qty": q_int, "limit": _px(float(limit)), "stop": _px(float(stop))}
+    _warm_spy()
     ctx = ib_job(lambda ib, ibm: build_context(ib, ibm, sym))
     ex = exposure_info(ctx)
     checks = data_checks(sym, sorted(ex["held_syms"] | ex["pending_syms"]))
@@ -4325,6 +4583,8 @@ Claude Desktopban elég ennyit írni (vagy a + menüben az IBKR-parancsok közü
 - „backtest 24” - az elmúlt 24 hónap az aktív profillal (pl. „backtest 24, 5000 dollár, momentum”)
 - „státusz” - számla, pozíciók, védő stopok, figyelmeztetések
 - „vészfék” - új vételek tiltása, függő vételek törlése (kikapcsolás: „vészfék ki” + jelszó)
+- Piaci szabály (mindegyik profilban): ha a SPY 5%-nál mélyebben az SMA200 alá zár, a szerver minden momentum-
+  pozícióra zárást javasol, és nem vesz, amíg a SPY újra az SMA200 fölé nem zár („státusz” mutatja, hol tart)
 - „kronos NVDA” - Kronos-előrejelzés: várható pálya, 10-90%-os sáv, emelkedés valószínűsége, volatilitás, grafikon
 - „kronos rangsor” - a 'kronos' profil jelöltjei momentum + Kronos szerint (tájékoztató)
 - „vegyél 3 KO-t 70.10-es limittel, 60-as stoppal” - kézi vétel; „pozícióméret NVDA” - mennyit vehetnék
@@ -4366,6 +4626,8 @@ def confirm_order(token: str = "", phrase: str = "") -> str:
         journal("BAD_PHRASE", token=tok, attempts=n)
         return "Hibás megerősítő jelszó." + (" A token 3 hibás próbálkozás miatt érvénytelen." if n >= 3 else
                                              " A jelszót a felhasználónak kell begépelnie.")
+    if rec.get("kind") == "BUY":
+        _warm_spy()
     rec, why = token_claim(tok)
     if rec is None:
         return f"Nem hajtom végre: {why}. Részletek: order_status('{tok}')."
