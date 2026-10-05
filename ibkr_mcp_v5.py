@@ -2170,11 +2170,19 @@ def size_position(equity_usd: Optional[float], price: float, stop: float, exposu
         shares -= 1
     value = shares * price
     com = commission_usd(shares, price, c)
-    if shares == 0 and frac > 0 and price > frac * equity_usd:
-        binding = f"{binding}: egy darab ({price:.2f} USD) drágább a keretnél ({frac * equity_usd:.0f} USD)"
+    target = frac * equity_usd
+    unaffordable = bool(shares == 0 and frac > 0 and price > target)
+    if unaffordable:
+        binding = f"{binding}: egy darab ({price:.2f} USD) drágább a keretnél ({target:.0f} USD)"
     return {"shares": shares, "value": value, "frac": value / equity_usd,
             "risk_usd": shares * risk_ps + 2 * com if shares else 0.0, "commission": com,
-            "binding": binding, "constraints": cands}
+            "binding": binding, "constraints": cands, "target_usd": target, "unaffordable": unaffordable}
+
+
+def unaffordable_text(price: float, target: float, half: bool = False) -> str:
+    """A megfizethetetlen jelölt indoklása (kis számla): egész darab vehető, és egy darab is drágább a célértéknél."""
+    return (f"megfizethetetlen: 1 db ({price:.2f} USD) drágább a célértéknél ({target:.0f} USD"
+            + (", fél méret" if half else "") + ") - a következő jelölt jön")
 
 # =====================================================================================
 # 11. HÍREK, GYORSJELENTÉS (Yahoo - tájékoztató)
@@ -3114,7 +3122,8 @@ def _live_period(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], closes:
             stop = default_stop(entry, cf)
             sz = size_position(eq, entry, stop, exposure, eq - exposure, cfg=cfs)
             if sz["shares"] <= 0:
-                skipped.append((s, f"0 db ({sz['binding']})"))
+                skipped.append((s, unaffordable_text(entry, sz["target_usd"], scale < 1.0) if sz.get("unaffordable")
+                                else f"0 db ({sz['binding']})"))
                 continue
             exposure += sz["value"]
             exit_px, exit_day, stopped = float(closes[s].iloc[b]), idx[b], False
@@ -3870,7 +3879,8 @@ def daily_plan(progress=lambda m: None) -> dict:
             scfg = half_cfg() if half_now else None
             sz = size_position(acct.get("equity_usd"), px, stop, exposure, avail, cfg=scfg)
             if sz["shares"] <= 0:
-                skipped.append((s, f"a méretezés 0 db-ot ad ({sz['binding']})"))
+                skipped.append((s, unaffordable_text(px, sz["target_usd"], half_now) if sz.get("unaffordable")
+                                else f"a méretezés 0 db-ot ad ({sz['binding']})"))
                 continue
             exposure += sz["value"]
             avail = (avail - sz["value"]) if avail is not None else None
@@ -3965,6 +3975,12 @@ def run_daily_routine(progress=lambda m: None) -> str:
                      f"USD | 12-1 momentum {p['mom'] * 100:+.0f}% | korlát: {p['binding']}"
                      + (" | FÉL MÉRET (védekező piaci rezsim)" if float(p.get("size_scale", 1.0)) < 1.0 else "")
                      + (f" | {kronos_brief(p['kronos'])}" if p.get("kronos") else ""))
+        fee = sum(commission_usd(p["qty_hint"], p["price"]) for p in proposals)
+        val = sum(p["qty_hint"] * p["price"] for p in proposals)
+        L.append(f"Méretezés: egész darab a tényleges árfolyamon; a megfizethetetlen jelölt (1 db drágább a célértéknél) "
+                 f"kimarad, és a következő jön. Becsült díj a javaslatokon: {_f(fee)} USD"
+                 + (f" ({fee / val * 100:.2f}%)" if val > 0 else "") + f" - IBKR Pro {CFG.pricing}: 0,005 USD/db, "
+                 "min. 1 USD, max. a kötés 1%-a (+ oda-vissza ugyanennyi a záráskor).")
         L.append("Vételhez: „vétel <sorszám>” (prepare_proposal_order) élő árral újraszámol, majd a felhasználó maga írja "
                  "be a jelszót (confirm_order).")
     if skipped:

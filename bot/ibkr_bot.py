@@ -974,6 +974,9 @@ class Bot:
                 L.append(f"- {i.symbol}: {i.status}" + (f" | {desc}" if desc else "") + (f" | {i.why}" if i.why else ""))
         if not any(i.kind in ("ZÁRÁS", "VÉTEL", "FELTÖLTÉS") for i in self.items):
             L.append("Ma nem volt zárás vagy vétel.")
+        skipped = [(sy, why) for sy, why in (self.plan or {}).get("skipped") or [] if why.startswith("megfizethetetlen")]
+        if skipped:                      # kis számla: miért nem a rangsor első jelöltjét vette
+            L.append("Kihagyott jelöltek (kis számla): " + "; ".join(f"{sy} - {why}" for sy, why in skipped[:5]))
         fills = self.fills_since_yesterday()
         if fills:
             L.append("Teljesülések (az IB végrehajtási listája):")
