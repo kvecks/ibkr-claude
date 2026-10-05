@@ -150,8 +150,9 @@ class Opts:
     mc_sims: int = 1000
     sector_limit: bool = True
     corr_limit: bool = True
-    kronos: Optional[dict] = None          # v6.1 'kronos' profil: {"dates": [...], "fc": [{szimb: előrejelzés}], "weight",
-                                           # "exit", "sizing"} - a havi előrejelzéseket a kronos_pit.py készíti
+    kronos: Optional[dict] = None          # Kronos-szűrő (v6.2): {"dates": [...], "fc": [{szimb: {"exp_ret": ...}}]}; a 12-1
+                                           # momentum első 30 vehető jelöltjéből az előrejelzés szerinti alsó 30% nem
+                                           # vehető (a szerver kronos_filter-e); lásd kronos_ertekeles.py
     off: Optional[np.ndarray] = None       # válságvédelem (2. lépcső): off[t] igaz = KINT a t. nap zárója alapján
                                            # (minden tartott papír zárása, vétel és feltöltés tilos; lásd valsagvedelem.py)
     off_core_hold: bool = False            # KINT alatt a mag-profil ETF-magját sem igazítja vissza (mint az élő szerver)
@@ -367,8 +368,6 @@ class Sim:
                     why = "abszolút momentum"
                 elif j not in top_set:
                     why = "rangsor"
-                elif kfc is not None and P.cols[j] in kfc and kfc[P.cols[j]]["exp_ret"] <= o.kronos.get("exit", -0.10):
-                    why = "kronos"
                 if why:
                     pend_exit.add(j)
             # ETF-mag: induláskor megvesszük, és ha 10 pontnál többel eltér a céltól, visszaigazítjuk
@@ -389,13 +388,9 @@ class Sim:
                 chosen = []
                 pool = 3 * c.top_n if o.entry_pool == "3N" else lim
                 cands = [int(j) for j in order[:pool]]
-                kscale = {}
-                if kfc is not None:                  # 'kronos' profil: momentum + Kronos pontszám, negatív kimarad
-                    lv = live_server()
-                    rr, _ = lv.kronos_rerank([(P.cols[j], float(sc[j])) for j in cands], kfc, o.kronos.get("weight", 0.5))
-                    cands = [P.ci[x] for x, _ in rr]
-                    if o.kronos.get("sizing") == "invvol":
-                        kscale = {P.ci[x]: v for x, v in lv.kronos_size_scale(kfc, [x for x, _ in rr]).items()}
+                if kfc is not None:                  # Kronos-szűrő: a 30 jelölt alsó 30%-a nem vehető
+                    excl, _ = live_server().kronos_filter([P.cols[j] for j in order[:30]], kfc)
+                    cands = [j for j in cands if P.cols[j] not in excl]
                 for j in cands:
                     if len(chosen) >= max(slots, 0):
                         break
@@ -417,8 +412,7 @@ class Sim:
                             continue
                     px = P.Cf[t, j]
                     stop = self.stop_for(px, P.ATR[t, j])
-                    cj = dataclasses.replace(c, max_position_pct=c.max_position_pct * kscale[j]) if j in kscale else c
-                    fr = size_frac(cj, eq, px, stop, kelly, exposure, avail, half_now, o.order_cap)
+                    fr = size_frac(c, eq, px, stop, kelly, exposure, avail, half_now, o.order_cap)
                     if fr * eq < 1.0:
                         continue
                     exposure += fr * eq

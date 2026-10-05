@@ -23,9 +23,9 @@ alá zár, KINT - minden momentum-pozícióra zárás a következő záróáron,
 BENT újra (hiszterézis, a teljes SPY-előzmény végigjátszásából). Részletek: kutatas/VALSAGVEDELEM.md.
   Profilok:  mag (alapértelmezett) - a számla fele kézzel vett S&P 500 UCITS ETF (pl. CSPX, VUAA), a fele 5 papír;
              momentum - 5 papír a teljes számlán;  lendulet - 3 papír, papíronként a számla harmada;
-             kronos (kísérleti, v6.1) - a lendulet szabályai, de a jelöltek sorrendjét a momentum és a Kronos előrejelző
-             modell várható hozama együtt adja (z-pontszámok súlyozva), negatív várható hozamút nem vesz, és erősen
-             negatív előrejelzésnél zárást javasol.
+             kronos (kísérleti) - a lendulet szabályai; a Kronos előrejelző modell csak akkor vesz részt a vételi
+             döntésben (szűrő: a 12-1 momentum első 30 jelöltjéből az előrejelzés szerinti alsó 30% kimarad), ha az
+             előre rögzített értékelés átment (kutatas/KRONOS.md, kutatas/kronos_ertekeles.json); addig csak tájékoztat.
 
 FIGYELEM: nincs hozamgarancia. Először PAPER számlán futtasd, legalább néhány hétig. A backtest túlélési torzítást
 tartalmaz (a mai S&P 500 tagokon fut); az időpont-helyes vizsgálat: kutatas/EREDMENYEK.md.
@@ -94,9 +94,8 @@ Fontosabb környezeti változók (mind opcionális):
   IBKR_CORE_SYMBOLS (az ETF-mag szimbólumai, ezekre nem kér védő stopot). A profilok a limiteket felülírják.
   Kronos: IBKR_KRONOS=1 (bekapcsolás minden profilban, tájékoztatásul; a 'kronos' profilban magától fut),
   IBKR_KRONOS_MODEL=small|base (alap: small), IBKR_KRONOS_DEVICE=auto|cpu|cuda, IBKR_KRONOS_SAMPLES (20),
-  IBKR_KRONOS_HORIZON (21 nap), IBKR_KRONOS_WEIGHT (0.5: a pontszámban a Kronos súlya), IBKR_KRONOS_EXIT (-0.10:
-  ennél rosszabb várható hozamra zárást javasol), IBKR_KRONOS_TIMEOUT (900 mp), IBKR_KRONOS_SIZING=invvol
-  (kísérleti inverz volatilitású méretezés a 'kronos' profilban, a profil limitjein belül; alap: ki).
+  IBKR_KRONOS_HORIZON (20 nap), IBKR_KRONOS_TIMEOUT (900 mp). A v6.1-es Kronos-súlyozás, -zárás és inverz
+  volatilitású méretezés a v6.2-ben kikerült a döntésből (IBKR_KRONOS_WEIGHT / _EXIT / _SIZING már nem hat).
 """
 import asyncio
 import csv
@@ -237,11 +236,8 @@ class Config:
     kronos_model: str = field(default_factory=lambda: os.environ.get("IBKR_KRONOS_MODEL", "small").strip().lower())
     kronos_device: str = field(default_factory=lambda: os.environ.get("IBKR_KRONOS_DEVICE", "auto").strip().lower())
     kronos_samples: int = _envi("IBKR_KRONOS_SAMPLES", 20)
-    kronos_horizon: int = _envi("IBKR_KRONOS_HORIZON", 21)
-    kronos_weight: float = _envf("IBKR_KRONOS_WEIGHT", 0.5)       # a pontszámban a Kronos-z súlya (a többi: momentum)
-    kronos_exit: float = _envf("IBKR_KRONOS_EXIT", -0.10)        # ennél rosszabb várható hozam -> zárási javaslat
+    kronos_horizon: int = _envi("IBKR_KRONOS_HORIZON", 20)        # az értékelés (kutatas/KRONOS.md) is 20 napos
     kronos_timeout: float = _envf("IBKR_KRONOS_TIMEOUT", 900.0)  # a rutin Kronos-lépésének felső korlátja (mp)
-    kronos_sizing: str = field(default_factory=lambda: os.environ.get("IBKR_KRONOS_SIZING", "").strip().lower())
     use_kronos: bool = False                                     # csak a 'kronos' profil kapcsolja be
     # v6.2 válságvédelem (a piaci szabály 2. lépcsője): SPY < below x SMA200 -> KINT, SPY > above x SMA200 -> BENT
     market_exit: bool = field(default_factory=lambda: os.environ.get("IBKR_MARKET_EXIT", "1").strip() != "0")
@@ -277,8 +273,8 @@ RISK_PROFILES: Dict[str, Dict[str, Any]] = {
         "max_daily_loss_pct": 0.10, "max_weekly_loss_pct": 0.20, "max_drawdown_pct": 0.45,
     },
 }
-# v6.1: a 'kronos' profil a lendulet összes szabálya, de a jelöltek sorrendjét a momentum és a Kronos várható hozamának
-# súlyozott z-pontszáma adja, negatív várható hozamú papírt nem vesz, és erősen negatív előrejelzésnél zárást javasol.
+# 'kronos' profil: a lendulet összes szabálya; v6.2 óta a Kronos csak az előre rögzített szűrőként vesz részt a vételi
+# döntésben, és csak ha az értékelés átment (kronos_decision_on) - addig a döntések a lendulettel azonosak.
 RISK_PROFILES["kronos"] = {**RISK_PROFILES["lendulet"], "use_kronos": True}
 DEFAULT_PROFILE = "mag"
 PROFILE_NAMES = ("mag", "momentum", "lendulet", "kronos")
@@ -287,8 +283,9 @@ PROFILE_BLURB = {
     "momentum": "5 papír, nyers 12-1 momentum, egyenlő súly, 45%-os vészstop, havi forduló, SMA200 alatt fél pozícióméret",
     "lendulet": "3 momentum-papír, papíronként a számla harmada, 45%-os vészstop, havi forduló, SMA200 alatt fél "
                 "pozícióméret; a legnagyobb hozam és a legnagyobb visszaesés",
-    "kronos": "a lendulet szabályai, de a jelölteket a momentum és a Kronos előrejelző modell együtt rangsorolja "
-              "(kísérleti, torch kell hozzá; csak paper számlán ajánlott)",
+    "kronos": "a lendulet szabályai; a Kronos előrejelző modell csak akkor szűr a vételnél (a 30 jelöltből az alsó "
+              "30% kimarad), ha az előre rögzített értékelés átment - addig csak tájékoztat (kísérleti, torch kell "
+              "hozzá; csak paper számlán ajánlott)",
 }
 # A v6.0-ban kivett profilok (és régi beceneveik): ha a profilfájl vagy az IBKR_RISK_PROFILE ilyet ír, a szerver a
 # 'mag' profilra áll át.
@@ -365,9 +362,9 @@ def strategy_text(c: Optional["Config"] = None) -> str:
             + (f"; ETF-mag: a számla {c.core_frac * 100:.0f}%-a" if c.core_frac > 0 else "")
             + (f"; piaci kiszállás: ha a SPY {c.market_exit_below:.2f} x SMA200 alá zár, minden pozíció zárása, új vétel "
                f"csak az SMA200 fölötti zárás után" if c.market_exit else "")
-            + (f"; Kronos: a jelöltek sorrendje {(1 - c.kronos_weight) * 100:.0f}% momentum + "
-               f"{c.kronos_weight * 100:.0f}% Kronos-előrejelzés ({c.kronos_horizon} nap), negatív várható hozamút "
-               f"nem vesz, {c.kronos_exit * 100:+.0f}% alatt zárást javasol" if c.use_kronos else ""))
+            + (f"; Kronos-szűrő: a 12-1 momentum első {KRONOS_FILTER_POOL} jelöltjéből a {c.kronos_horizon} napos "
+               f"előrejelzés szerinti alsó {KRONOS_FILTER_DROP * 100:.0f}% nem vehető - csak ha az előre rögzített "
+               "értékelés átment (kutatas/KRONOS.md), addig a Kronos csak tájékoztat" if c.use_kronos else ""))
 
 
 def half_cfg(c: Optional["Config"] = None) -> "Config":
@@ -406,8 +403,7 @@ def profile_summary(c: Optional["Config"] = None) -> str:
         f"- költségszámítás: IBKR Pro {c.pricing} díjszabás"]
     if c.use_kronos:
         lines.append(f"- Kronos: Kronos-{c.kronos_model}, {c.kronos_samples} minta, {c.kronos_horizon} napos előrejelzés az "
-                     f"utolsó 400 napi gyertyából; eszköz: {c.kronos_device}"
-                     + ("; méretezés: inverz volatilitás (kísérleti)" if c.kronos_sizing == "invvol" else ""))
+                     f"utolsó 400 napi gyertyából; eszköz: {c.kronos_device}; döntésben: {kronos_verdict_text()}")
     if c.core_frac > 0:
         lines.append(f"- ETF-mag: a számla {c.core_frac * 100:.0f}%-át egy S&P 500 UCITS ETF-ben tartsd (pl. CSPX vagy VUAA), "
                      "ezt kézzel vedd meg a TWS-ben; a szerver a maradékon kereskedik, és az ETF-hez nem kér védő stopot")
@@ -2675,6 +2671,13 @@ KRONOS_DIR = STATE_DIR / "kronos_cache"                    # napi előrejelzés-
 KRONOS_MODEL_DIR = STATE_DIR / "kronos_modellek"           # a letöltött súlyok (Hugging Face gyorsítótár)
 KRONOS_RETRY_SEC = 1800                                     # sikertelen betöltés után fél óráig nem próbálja újra
 KRONOS_CUTOFF = dt.date(2024, 6, 30)                        # a Kronos előtanító adatainak vége (a cikk szerint)
+# v6.2: előre rögzített döntési szabály (kutatas/KRONOS.md). A Kronos csak a 'kronos' profilban, csak szűrőként és csak
+# akkor vehet részt a vételi döntésben, ha a kutatas/kronos_ertekeles.py értékelése átment: a b) (30 jelölt) vagy a c)
+# (momentumra kontrollált) rang-IC >= 0,05 és a Newey-West t-érték >= 2, a tiszta időszakon (2025-08 után).
+KRONOS_VERDICT_FILE = Path(__file__).resolve().parent / "kutatas" / "kronos_ertekeles.json"
+KRONOS_FILTER_POOL = 30                                     # a szűrő a 12-1 momentum első 30 vehető jelöltjén dolgozik
+KRONOS_FILTER_DROP = 0.30                                   # ... és az előrejelzés szerinti alsó 30% nem vehető
+KRONOS_IC_MIN, KRONOS_T_MIN = 0.05, 2.0
 KRONOS_INSTALL = ('pip install torch einops "huggingface_hub>=0.33" safetensors   (Windows, csak CPU: '
                   'pip install torch --index-url https://download.pytorch.org/whl/cpu, majd '
                   'pip install einops huggingface_hub safetensors)')
@@ -2871,39 +2874,67 @@ def _zscores(x: np.ndarray) -> np.ndarray:
     return z
 
 
-def kronos_rerank(cands: List[Tuple[str, float]], fcs: Dict[str, dict], weight: float
-                  ) -> Tuple[List[Tuple[str, float]], List[Tuple[str, str]]]:
-    """A 'kronos' profil jelöltsorrendje. cands: [(szimbólum, 12-1 momentum)] a momentum-sorrendben (a tartási határon
-    belül). Pontszám = (1-w) * z(momentum) + w * z(Kronos várható hozam), a z-pontszám a jelöltek között számolva.
-    Negatív várható hozamú papírt kihagy; akinek nincs előrejelzése, annál a Kronos-z 0. Vissza: ([(szimbólum,
-    pontszám)] csökkenő sorrendben, [(kihagyott, ok)])."""
-    skipped: List[Tuple[str, str]] = []
-    keep: List[Tuple[str, float]] = []
-    for s, m in cands:
-        f = fcs.get(s)
-        if f is not None and float(f.get("exp_ret", 0.0)) < 0:
-            skipped.append((s, f"Kronos: negatív várható hozam ({float(f['exp_ret']) * 100:+.1f}%)"))
-            continue
-        keep.append((s, m))
-    if not keep:
-        return [], skipped
-    zm = _zscores(np.array([m for _, m in keep]))
-    zk = _zscores(np.array([float(fcs[s]["exp_ret"]) if s in fcs else np.nan for s, _ in keep]))
-    w = float(min(max(weight, 0.0), 1.0))
-    sc = (1 - w) * zm + w * zk
-    order = sorted(range(len(keep)), key=lambda k: -sc[k])          # stabil: egyenlőségnél a momentum-sorrend marad
-    return [(keep[k][0], float(sc[k])) for k in order], skipped
+def kronos_verdict() -> dict:
+    """Az előre rögzített Kronos-értékelés eredménye (kutatas/kronos_ertekeles.json, a kronos_ertekeles.py írja).
+    A szűrő csak akkor élhet, ha a vizsgálat lefutott, átment (b vagy c: IC >= 0,05 és t >= 2), és ugyanarra a
+    beállításra (modell, mintaszám, horizont) szól, amellyel a szerver számol. Minden más eset: nem engedi."""
+    try:
+        d = json.loads(KRONOS_VERDICT_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"passed": False, "reason": "az értékelés még nem futott le"}
+    except Exception as e:
+        return {"passed": False, "reason": f"az értékelés fájlja nem olvasható ({type(e).__name__})"}
+    if not isinstance(d, dict):
+        return {"passed": False, "reason": "az értékelés fájlja hibás"}
+    if not d.get("passed"):
+        return {**d, "passed": False, "reason": str(d.get("reason") or "az értékelés nem ment át")}
+    ic = d.get("ic") or {}
+
+    def ok(k):
+        v = ic.get(k) or {}
+        try:
+            return float(v.get("mean")) >= KRONOS_IC_MIN and float(v.get("t")) >= KRONOS_T_MIN
+        except (TypeError, ValueError):
+            return False
+    if not (ok("b") or ok("c")) or d.get("status") != "kesz":
+        return {**d, "passed": False, "reason": "az értékelés fájlja szerint átment, de a számai nem teljesítik a "
+                                                "szabályt - nem engedem"}
+    want = (CFG.kronos_model, int(CFG.kronos_samples), int(CFG.kronos_horizon))
+    got = (d.get("model"), int(d.get("samples") or 0), int(d.get("horizon") or 0))
+    if got != want:
+        return {**d, "passed": False, "reason": f"az értékelés más beállításra szól (modell, minta, horizont: {got}; "
+                                                f"a szerver: {want})"}
+    return d
 
 
-def kronos_size_scale(fcs: Dict[str, dict], syms: List[str]) -> Dict[str, float]:
-    """Inverz volatilitású méretezés (kísérleti, IBKR_KRONOS_SIZING=invvol): a jelöltek Kronos-volatilitásának
-    mediánjához mérve a volatilisabb papír kisebb maximális pozíciót kap (szorzó <= 1, a profil limitjein belül)."""
-    vols = {s: float(fcs[s]["exp_vol"]) for s in syms if s in fcs and np.isfinite(fcs[s].get("exp_vol", np.nan))
-            and float(fcs[s]["exp_vol"]) > 0}
-    if len(vols) < 2:
-        return {}
-    ref = float(np.median(list(vols.values())))
-    return {s: float(min(1.0, ref / v)) for s, v in vols.items()}
+def kronos_verdict_text() -> str:
+    v = kronos_verdict()
+    if v.get("passed"):
+        return f"a Kronos-szűrő engedélyezett (értékelés: {v.get('reason', 'átment')})"
+    return f"nem (az előre rögzített értékelés nem engedi: {v.get('reason')}; kutatas/KRONOS.md)"
+
+
+def kronos_decision_on(c: Optional["Config"] = None) -> bool:
+    """Részt vehet-e a Kronos a vételi döntésben: csak a 'kronos' profilban, és csak ha az értékelés átment."""
+    c = c or CFG
+    return bool(c.use_kronos and kronos_verdict().get("passed"))
+
+
+def kronos_filter(cands: List[str], fcs: Dict[str, dict], drop: float = None) -> Tuple[set, List[Tuple[str, str]]]:
+    """Az előre rögzített Kronos-szűrő. cands: a 12-1 momentum szerinti első 30 vehető jelölt (sorrendben). Az
+    előrejelzéssel rendelkezők közül a várható hozam szerinti alsó 30% (felfelé kerekítve) nem vehető; egyenlőségnél a
+    gyengébb momentumú esik ki. Ha a jelöltek felénél kevesebbre van előrejelzés, nem szűr (üres halmaz).
+    Vissza: (kizárt szimbólumok, [(szimbólum, ok)])."""
+    drop = KRONOS_FILTER_DROP if drop is None else float(drop)
+    have = [(k, s, float(fcs[s]["exp_ret"])) for k, s in enumerate(cands) if s in fcs and fcs[s] is not None
+            and np.isfinite(float(fcs[s].get("exp_ret", np.nan)))]
+    if not cands or len(have) < max(3, len(cands) / 2):
+        return set(), []
+    n = int(math.ceil(drop * len(have) - 1e-9))
+    worst = sorted(have, key=lambda x: (x[2], -x[0]))[:n]
+    excl = {s for _, s, _ in worst}
+    return excl, [(s, f"Kronos-szűrő: az előrejelzés szerinti alsó {drop * 100:.0f}%-ban (várható {er * 100:+.1f}%)")
+                  for _, s, er in sorted(worst, key=lambda x: x[0])]
 
 
 def kronos_brief(f: Optional[dict]) -> str:
@@ -3042,7 +3073,7 @@ def _ranked_at(i: int, score: pd.DataFrame, ok_mask: pd.DataFrame) -> List[str]:
 def _live_period(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], closes: pd.DataFrame, opens: pd.DataFrame,
                  lows: pd.DataFrame, i: int, a: int, b: int, ranked: List[str], eq: float,
                  cfg: Optional[Config] = None, carry: Optional[Dict[str, float]] = None, new_scale: float = 1.0,
-                 pos_scale: Optional[Dict[str, float]] = None) -> dict:
+                 exclude: Optional[set] = None) -> dict:
     """Egy periódus a szerver szabályaival (az adott profil szerint): vételi kör a tartási határon belül, szektor- és
     korrelációs limit, méretezés a profil limitjeiből, százalékos vészstop a napi open/low alapján, csúszás + valós
     (minimum)jutalék. new_scale az új pozíciók méretaránya (0.5 = fél méret, védekező rezsimben), carry az előző
@@ -3061,6 +3092,9 @@ def _live_period(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], closes:
         for s in ranked[: _entry_pool(cf, idx[a].date())]:
             if len(positions) >= max_pos:
                 break
+            if exclude and s in exclude:                       # Kronos-szűrő (csak ha az értékelés engedi)
+                skipped.append((s, "Kronos-szűrő"))
+                continue
             held = [q["symbol"] for q in positions]
             sec = sectors.get(s, "Ismeretlen")
             if sum(1 for x in held if sectors.get(x, "Ismeretlen") == sec) >= cf.max_per_sector:
@@ -3077,8 +3111,6 @@ def _live_period(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], closes:
                 continue
             scale = float(carry.get(s, new_scale))
             cfs = cf if scale >= 1.0 else half_cfg(cf)
-            if pos_scale and pos_scale.get(s, 1.0) < 1.0:     # v6.1 kísérleti: inverz volatilitás (kronos profil)
-                cfs = dataclasses.replace(cfs, max_position_pct=cfs.max_position_pct * pos_scale[s])
             stop = default_stop(entry, cf)
             sz = size_position(eq, entry, stop, exposure, eq - exposure, cfg=cfs)
             if sz["shares"] <= 0:
@@ -3154,17 +3186,14 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
         i = first_sig + reb * k
         a, b = i + lag, min(i + lag + reb, T)
         ranked = _ranked_at(i, score, ok_mask)
-        kinfo, pos_scale = None, None
-        if cf.use_kronos and kronos_fn is not None:   # v6.1: a vételi kör jelöltjei momentum + Kronos szerint
-            head = ranked[:_entry_pool(cf, idx[a].date())]
+        kinfo, excl = None, None
+        if cf.use_kronos and kronos_fn is not None and kronos_decision_on(cf):   # Kronos-szűrő (értékelés: átment)
+            head = ranked[:KRONOS_FILTER_POOL]
             fcs = kronos_fn(idx[i], head)
-            order, ksk = kronos_rerank([(x, float(score.iloc[i][x])) for x in head], fcs, cf.kronos_weight)
-            ranked = [x for x, _ in order]
-            if cf.kronos_sizing == "invvol":
-                pos_scale = kronos_size_scale(fcs, ranked)
+            excl, ksk = kronos_filter(head, fcs)
             kinfo = {"forecasts": len(fcs), "skipped": ksk,
                      "exp": {x: float(fcs[x]["exp_ret"]) for x in head if x in fcs}}
-        picks = ranked[:top]
+        picks = [x for x in ranked if not excl or x not in excl][:top]
         # 1) jel: egyenlő súly, napi újrasúlyozással
         turn = len(set(picks) ^ set(prev)) / top
         d = (rets.iloc[a + 1:b + 1][picks].fillna(0.0).sum(axis=1).values / top) if picks else np.zeros(b - a)
@@ -3183,7 +3212,7 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
             if hit is not None:
                 b_live, mx_day = hit + 1, str(idx[hit].date())
         live = _live_period(data, sectors, closes, opens, lows, i, a, b_live, ranked_live, eq, cfg=cf,
-                            carry=None if regime[i] else carry, new_scale=1.0 if regime[i] else 0.5, pos_scale=pos_scale)
+                            carry=None if regime[i] else carry, new_scale=1.0 if regime[i] else 0.5, exclude=excl)
         carry = {q["symbol"]: q["scale"] for q in live["positions"] if not q["stopped"]} if b_live == b and not off[i] \
             else {}
         if cf.core_frac > 0:                           # ETF-mag (a SPY-jal közelítve), egyszeri vétel, költség nélkül
@@ -3262,8 +3291,8 @@ def _backtest_text(r: dict, src_note: str, eq_src: str) -> str:
             else:
                 L.append(f"- {lab}: ebben az ablakban nincs ilyen hónap")
         sk = sum(len(p["kronos"]["skipped"]) for p in kp)
-        L.append(f"- a Kronos {sk} jelöltet hagyott ki negatív várható hozam miatt; előrejelzés: "
-                 f"{sum(p['kronos']['forecasts'] for p in kp)} db")
+        L.append(f"- a Kronos-szűrő {sk} jelöltet zárt ki (a {KRONOS_FILTER_POOL} jelölt alsó "
+                 f"{KRONOS_FILTER_DROP * 100:.0f}%-a); előrejelzés: {sum(p['kronos']['forecasts'] for p in kp)} db")
     if r["context"]:
         L.append("Hosszabb ablakok, ugyanígy számolva:")
         for c in r["context"]:
@@ -3781,19 +3810,24 @@ def daily_plan(progress=lambda m: None) -> dict:
         issues, _ = protection_report(ctx)
         exits = exit_suggestions(ctx, rank, reg, uni)
     pool = _entry_pool(CFG)                         # v6.0: csak a tartási határon belülről vesz
-    # v6.1: Kronos-előrejelzés a vételi kör jelöltjeire és a tartott papírokra (tájékoztató; döntés: 'kronos' profil)
+    # v6.1: Kronos-előrejelzés a vételi kör jelöltjeire és a tartott papírokra (tájékoztató). v6.2: döntésben csak a
+    # 'kronos' profilban és csak az előre rögzített szűrőként vesz részt, ha az értékelés átment (kronos_decision_on)
     kr_fc: Dict[str, dict] = {}
     kr_note = ""
     kr_used = False
+    kr_excl: set = set()
     if kronos_wanted():
         held_syms = sorted({p["symbol"] for p in ctx["positions"].values() if p.get("sec", "STK") == "STK"
                             and p["qty"] > 0}) if ctx is not None else []
-        kr_syms = list(eligible_rank(rank)["symbol"].head(pool)) + held_syms
+        head = list(eligible_rank(rank)["symbol"].head(KRONOS_FILTER_POOL if kronos_decision_on() else pool))
+        kr_syms = head + held_syms
         progress(f"Kronos-előrejelzés ({len(kr_syms)} papír)")
         kr_fc, kr_note = kronos_forecasts(data, kr_syms, progress)
-        kr_used = bool(CFG.use_kronos and any(x in kr_fc for x in kr_syms[:pool]))
-        if kr_used and ctx is not None:
-            exits = _merge_exits(exits, kronos_exit_suggestions(ctx, kr_fc))
+        if kronos_decision_on():
+            kr_excl, ksk = kronos_filter(head, kr_fc)
+            kr_used = bool(ksk)
+            inpool = set(head[:pool])
+            skipped += [(x, w) for x, w in ksk if x in inpool]
     progress("jelöltek és méretezés")
     if ctx is not None and not blockers:
         ex = exposure_info(ctx)
@@ -3811,15 +3845,7 @@ def daily_plan(progress=lambda m: None) -> dict:
         avail = (avail - ex["pending_usd"]) if avail is not None else None
         chosen: List[str] = []
         cand = eligible_rank(rank)
-        rows = [row for _, row in cand.head(pool).iterrows()]
-        kr_scale: Dict[str, float] = {}
-        if kr_used:                                 # 'kronos' profil: momentum + Kronos pontszám szerinti sorrend
-            by = {r["symbol"]: r for r in rows}
-            order, ksk = kronos_rerank([(r["symbol"], float(r["mom"])) for r in rows], kr_fc, CFG.kronos_weight)
-            skipped += [(x, w) for x, w in ksk if x not in names]
-            rows = [by[x] for x, _ in order]
-            if CFG.kronos_sizing == "invvol":
-                kr_scale = kronos_size_scale(kr_fc, [x for x, _ in order])
+        rows = [row for _, row in cand.head(pool).iterrows() if row["symbol"] not in kr_excl]
         for row in rows:
             if len(chosen) >= max(slots, 0):
                 break
@@ -3842,9 +3868,6 @@ def daily_plan(progress=lambda m: None) -> dict:
             px = float(df["close"].iloc[-1])
             stop = default_stop(px)
             scfg = half_cfg() if half_now else None
-            if s in kr_scale and kr_scale[s] < 1.0:     # kísérleti: inverz volatilitás (csak csökkenthet)
-                base = scfg or CFG
-                scfg = dataclasses.replace(base, max_position_pct=base.max_position_pct * kr_scale[s])
             sz = size_position(acct.get("equity_usd"), px, stop, exposure, avail, cfg=scfg)
             if sz["shares"] <= 0:
                 skipped.append((s, f"a méretezés 0 db-ot ad ({sz['binding']})"))
@@ -3858,7 +3881,7 @@ def daily_plan(progress=lambda m: None) -> dict:
                 "binding": sz["binding"], "z": float(row["z"]), "mom": float(row["mom"]),
                 "corr": [corr, other], "adv_usd": float(row["dollar_vol"]), "earnings": e.isoformat() if e else None,
                 "news": news_items(s, 2), "size_scale": 0.5 if half_now else 1.0})
-            if s in kr_fc:                          # tájékoztató (a döntést csak a 'kronos' profil használja)
+            if s in kr_fc:                          # tájékoztató (döntés: csak a Kronos-szűrő, ha engedélyezett)
                 proposals[-1]["kronos"] = {k: kr_fc[s][k] for k in ("exp_ret", "prob_up", "exp_vol", "horizon")}
     if ctx is not None:
         try:
@@ -3955,36 +3978,17 @@ def run_daily_routine(progress=lambda m: None) -> str:
     return "\n".join(L)
 
 
-def kronos_exit_suggestions(ctx: dict, fcs: Dict[str, dict]) -> List[Tuple[str, str]]:
-    """'kronos' profil: zárási javaslat, ha egy tartott papír várható hozama a küszöb (IBKR_KRONOS_EXIT) alatt van."""
-    out = []
-    for p in ctx["positions"].values():
-        s = p["symbol"]
-        if p.get("sec", "STK") != "STK" or p["qty"] <= 0 or s not in fcs or s in core_symbol_set():
-            continue
-        er = float(fcs[s]["exp_ret"])
-        if er <= CFG.kronos_exit:
-            out.append((s, f"Kronos: várható {int(fcs[s].get('horizon', CFG.kronos_horizon))} napos hozam "
-                           f"{er * 100:+.1f}% (küszöb {CFG.kronos_exit * 100:+.0f}%, emelkedés "
-                           f"{float(fcs[s]['prob_up']) * 100:.0f}%)"))
-    return out
-
-
-def _merge_exits(a: List[Tuple[str, str]], b: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
-    d: Dict[str, List[str]] = {}
-    for k, why in list(a) + list(b):
-        d.setdefault(k, []).append(why)
-    return [(k, "; ".join(v)) for k, v in d.items()]
-
-
 def kronos_routine_line(fcs: Dict[str, dict], note: str, used: bool) -> str:
     head = kronos_status_text() if not fcs else (f"Kronos-{CFG.kronos_model}: {len(fcs)} papírra előrejelzés "
                                                  f"({CFG.kronos_samples} minta, {CFG.kronos_horizon} nap)")
-    if CFG.use_kronos:
-        tail = ("a jelöltek sorrendje momentum + Kronos" if used else
-                "FIGYELEM: a 'kronos' profil most Kronos nélkül, a lendulet szabályai szerint javasol")
+    if CFG.use_kronos and kronos_decision_on():
+        tail = (f"Kronos-szűrő: a {KRONOS_FILTER_POOL} jelöltből az előrejelzés szerinti alsó "
+                f"{KRONOS_FILTER_DROP * 100:.0f}% nem vehető" if used else
+                "FIGYELEM: a Kronos-szűrő most nem futott (nincs elég előrejelzés) - a lendulet szabályai szerint javasol")
+    elif CFG.use_kronos:
+        tail = f"csak tájékoztató - a döntésben nem vesz részt: {kronos_verdict_text()}"
     else:
-        tail = "csak tájékoztató (a döntést a 'kronos' profil használja)"
+        tail = "csak tájékoztató (döntésben legfeljebb a 'kronos' profil szűrőjeként, ha az értékelés átment)"
     return f"{head} | {tail}" + (f" | {note}" if note else "")
 
 
@@ -4092,9 +4096,9 @@ def _routine_pdf(reg, rank, proposals, skipped, blockers, ctx, issues, cnt, miss
                          "pozitív" if r.get("abs_ok") else "negatív"])
         B.append(("table", rows))
     if kronos_wanted():
-        B.append(("h", "Kronos-előrejelzés" + (" (a 'kronos' profilban a döntés része)" if CFG.use_kronos
+        B.append(("h", "Kronos-előrejelzés" + (" (Kronos-szűrő: a döntés része)" if kronos_decision_on()
                                                else " (csak tájékoztató)")))
-        B.append(("p", kronos_routine_line(kr_fc or {}, kr_note, bool(CFG.use_kronos and kr_fc))))
+        B.append(("p", kronos_routine_line(kr_fc or {}, kr_note, bool(kronos_decision_on() and kr_fc))))
         if kr_fc:
             mom = dict(zip(rank["symbol"], rank["mom"])) if len(rank) else {}
             rows = [["Papír", "12-1 mom.", "Kronos várható", "Emelkedés", "Vol (év)", "10-90% (a végén)"]]
@@ -4602,7 +4606,8 @@ Claude Desktopban elég ennyit írni (vagy a + menüben az IBKR-parancsok közü
 - Piaci szabály (mindegyik profilban): ha a SPY mélyen (alapból 5%-nál mélyebben) az SMA200 alá zár, a szerver minden
   momentum-pozícióra zárást javasol, és nem vesz, amíg a SPY újra az SMA200 fölé nem zár („státusz” mutatja, hol tart)
 - „kronos NVDA” - Kronos-előrejelzés: várható pálya, 10-90%-os sáv, emelkedés valószínűsége, volatilitás, grafikon
-- „kronos rangsor” - a 'kronos' profil jelöltjei momentum + Kronos szerint (tájékoztató)
+- „kronos rangsor” - a 30 momentum-jelölt Kronos-előrejelzése és a szűrő (alsó 30%) - tájékoztató, a döntésben csak
+  akkor él, ha az előre rögzített értékelés átment (kutatas/KRONOS.md)
 - „vegyél 3 KO-t 70.10-es limittel, 60-as stoppal” - kézi vétel; „pozícióméret NVDA” - mennyit vehetnék
 
 Parancssorból, a fájl mappájában:
@@ -4844,8 +4849,8 @@ def run_backtest(months: int = 1, equity_usd: float = 0.0, profile: str = "") ->
     rezsimben, vételi kör a tartási határon belül, méretezés, szektor- és korrelációs limit, vészstop, valós
     minimumjutalék, a számla méretével (equity_usd=0: a valódi számlaérték, ha az IB elérhető). profile: mag /
     momentum / lendulet / kronos (üres = az aktív). Összehasonlításként a SPY-t és a hosszabb ablakokat is mutatja.
-    A 'kronos' profil havonta minden jelöltre Kronos-előrejelzést számol (CPU-n hónaponként több perc): a háttérben
-    fut, és ugyanezzel a hívással kérdezhető le; a 2024 közepe előtti rész a Kronos számára nem mintán kívüli."""
+    A 'kronos' profil csak akkor számol Kronos-előrejelzést (havonta a 30 jelöltre, a háttérben, ugyanezzel a hívással
+    lekérdezhető), ha az előre rögzített értékelés átment; különben a lendulet szabályaival fut."""
     m = int(max(1, min(int(months), 46)))
     if profile and not _norm_profile(profile):
         old = removed_profile(profile)
@@ -4853,6 +4858,9 @@ def run_backtest(months: int = 1, equity_usd: float = 0.0, profile: str = "") ->
             return f"A(z) '{old}' profil a v6.0-ban megszűnt. Választható: {', '.join(PROFILE_NAMES)}."
         return f"Ismeretlen profil: {profile!r}. Választható: {', '.join(PROFILE_NAMES)}."
     cf = profile_cfg(profile) if profile else dataclasses.replace(CFG)   # másolat: a háttérben futó backtest alatt
+    if cf.use_kronos and not kronos_decision_on(cf):                      # a Kronos most nem része a döntésnek
+        return ("A 'kronos' profil döntésében a Kronos most nem vesz részt (" + kronos_verdict_text() + "), ezért a "
+                "backtest a lendulet szabályaival fut:\n" + _run_backtest_job(m, equity_usd, cf))
     if cf.use_kronos:                                                     # egy profilváltás ne keverje össze
         msg = _kronos_unavailable_text()
         if msg:
@@ -4893,7 +4901,8 @@ def _run_backtest_job(m: int, equity_usd: float, cf: "Config", progress=lambda x
             raise RuntimeError(f"a {day.date()}-i jelöltekre nincs Kronos-előrejelzés ({note or 'ismeretlen ok'}); "
                                "a 'kronos' backtest Kronos nélkül nem értelmes - próbáld újra később")
         return fcs
-    r = window_backtest(data, uni, months=m, equity_usd=eq, cfg=cf, kronos_fn=kfn if cf.use_kronos else None)
+    r = window_backtest(data, uni, months=m, equity_usd=eq, cfg=cf,
+                        kronos_fn=kfn if kronos_decision_on(cf) else None)
     if not r.get("ok"):
         return f"A backtest nem futott: {r.get('reason')}"
     journal("WINDOW_BACKTEST", months=m, profile=cf.risk_profile, sig=r["sig_total"], live=r["live_total"], spy=r["spy"],
@@ -4995,9 +5004,9 @@ def kronos_text(sym: str, df: pd.DataFrame, f: dict) -> str:
     ch = _kronos_chart(sym, df, f)
     if ch:
         L.append(f"Grafikon: {ch}")
-    L.append("Tájékoztató előrejelzés, nem garancia. Vételi / zárási döntést csak a 'kronos' profil használ belőle "
-             f"(a {CFG.kronos_horizon} napos előrejelzés alapján; {CFG.kronos_exit * 100:+.0f}% alatti várható hozamnál "
-             "zárást javasol). " + KRONOS_CONTAMINATION.split(",")[0] + ".")
+    L.append("Tájékoztató előrejelzés, nem garancia. Kereskedési döntésben legfeljebb a 'kronos' profil vételi "
+             f"szűrőjeként vesz részt, és csak ha az előre rögzített értékelés átment - most: {kronos_verdict_text()}. "
+             + KRONOS_CONTAMINATION.split(",")[0] + ".")
     return "\n".join(L)
 
 
@@ -5028,9 +5037,9 @@ def kronos_elorejelzes(symbol: str, napok: int = 21) -> str:
 
 @_tool
 def kronos_rangsor() -> str:
-    """A 'kronos' profil szerinti jelöltlista („kronos rangsor”): a momentum-rangsor tartási határán belüli papírok és
-    a tartott pozíciók Kronos-előrejelzése, a momentum + Kronos pontszám szerinti sorrend, a kihagyott (negatív
-    várható hozamú) papírok és a zárási jelzések. Tájékoztató; a háttérben fut (papíronként kb. fél perc CPU-n)."""
+    """A Kronos-szűrő nézete („kronos rangsor”): a 12-1 momentum első 30 vehető jelöltjének és a tartott pozícióknak a
+    Kronos-előrejelzése, és hogy a szűrő melyeket zárná ki (az előrejelzés szerinti alsó 30%). Tájékoztató: a döntésben
+    csak a 'kronos' profilban és csak akkor él, ha az előre rögzített értékelés átment. A háttérben fut."""
     msg = _kronos_unavailable_text()
     if msg:
         return msg
@@ -5039,37 +5048,30 @@ def kronos_rangsor() -> str:
         uni = universe()
         data, _ = load_prices([BENCH] + [x for x in uni if x != BENCH], progress=progress)
         rank = rank_universe({x: d for x, d in data.items() if x in uni}, uni)
-        kc = profile_cfg("kronos")
-        lim, strict = exit_rank_limit(kc)
-        el = eligible_rank(rank).head(lim)
+        el = eligible_rank(rank).head(KRONOS_FILTER_POOL)
         held: List[str] = []
         try:
             ctx = ib_job(lambda ib, ibm: build_context(ib, ibm, need_pnl=False), wait=30)
             held = sorted({p["symbol"] for p in ctx["positions"].values() if p.get("sec", "STK") == "STK" and p["qty"] > 0})
         except Exception:
             pass
-        fcs, note = kronos_forecasts(data, list(el["symbol"]) + held, progress)
+        head = list(el["symbol"])
+        fcs, note = kronos_forecasts(data, head + held, progress)
         if not fcs:
             raise RuntimeError(f"nem készült Kronos-előrejelzés. {note}")       # a következő hívás újrapróbálja
         mom = dict(zip(rank["symbol"], rank["mom"]))
-        order, sk = kronos_rerank([(x, float(mom[x])) for x in el["symbol"]], fcs, kc.kronos_weight)
+        excl, _ = kronos_filter(head, fcs)
         L = [f"KRONOS-RANGSOR ({ny_today()}, Kronos-{CFG.kronos_model}, {CFG.kronos_samples} minta, "
-             f"{CFG.kronos_horizon} nap; jelöltek: a momentum-rangsor első {lim} helye"
-             + (" - havi forduló" if strict else "") + ")"]
+             f"{CFG.kronos_horizon} nap; a 12-1 momentum első {len(head)} vehető jelöltje)",
+             f"A Kronos a döntésben: {kronos_verdict_text()}"]
         if note:
             L.append(f"Megjegyzés: {note}")
-        L.append(f"Pontszám = {(1 - kc.kronos_weight) * 100:.0f}% z(momentum) + {kc.kronos_weight * 100:.0f}% z(Kronos "
-                 "várható hozam), a jelöltek között számolva:")
-        for k, (x, sc) in enumerate(order, 1):
-            L.append(f"{k}. {x} ({sector_of(x)}): 12-1 momentum {mom[x] * 100:+.0f}% | {kronos_brief(fcs.get(x))} | "
-                     f"pontszám {sc:+.2f}")
-        for x, why in sk:
-            L.append(f"- kihagyná: {x} ({why})")
+        for k, x in enumerate(head, 1):
+            flag = " -> a szűrő kizárná (alsó 30%)" if x in excl else ""
+            L.append(f"{k}. {x} ({sector_of(x)}): 12-1 momentum {mom[x] * 100:+.0f}% | {kronos_brief(fcs.get(x))}{flag}")
         for x in held:
-            f = fcs.get(x)
-            flag = " -> ZÁRÁST JAVASOLNA" if f and float(f["exp_ret"]) <= kc.kronos_exit else ""
-            L.append(f"Tartott: {x} | {kronos_brief(f)}{flag}")
-        L.append("Tájékoztató lista; a profil a vételnél a szektor- és korrelációs limitet és a méretezést is alkalmazza.")
+            L.append(f"Tartott: {x} | {kronos_brief(fcs.get(x))}")
+        L.append("Tájékoztató lista; a vételnél a szektor- és korrelációs limit és a méretezés is érvényes.")
         return "\n".join(L)
 
     return _bg_run(f"krr|{_asof_key()}|{CFG.kronos_model}|{CFG.kronos_samples}", job, CFG.routine_wait_sec)

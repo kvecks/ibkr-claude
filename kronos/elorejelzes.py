@@ -131,9 +131,41 @@ class Forecaster:
     def device(self) -> str:
         return self._loaded[3] if self._loaded else self.device_req
 
+    def _prepare(self, df: pd.DataFrame, horizon: int, lookback: int):
+        d = df[["open", "high", "low", "close", "volume"]].astype(float).tail(lookback).copy()
+        if len(d) < 60 or d.isna().values.any():
+            raise ValueError("kevés vagy hiányos adat a Kronos-előrejelzéshez")
+        d["amount"] = d["volume"] * d[["open", "high", "low", "close"]].mean(axis=1)
+        x = d[FEATURES].values.astype(np.float32)
+        mean, std = x.mean(axis=0), x.std(axis=0)
+        xn = np.clip((x - mean) / (std + 1e-5), -CLIP, CLIP)
+        return xn, _time_features(d.index), _time_features(future_days(d.index[-1], horizon)), mean, std
+
     def sample_closes(self, df: pd.DataFrame, horizon: int, samples: int, seed: int = 0,
                       lookback: int = LOOKBACK) -> np.ndarray:
-        """(samples, horizon) záróár-minták a df utolsó `lookback` gyertyája alapján."""
+        """(samples, horizon) záróár-minták a df utolsó `lookback` gyertyája alapján.
+
+        Gyorsítótárazott (KV-cache) autoregresszív mintavétel: a kontextust (amely minden mintára azonos) egyszer
+        dolgozza fel, utána lépésenként csak az új gyertyát. Matematikailag azonos a Kronos eredeti, minden lépésben a
+        teljes ablakot újraszámoló eljárásával (sample_closes_reference); ugyanazzal a maggal ugyanazokat a mintákat
+        adja (a lebegőpontos kerekítésen belül). CPU-n kb. 20-40-szer gyorsabb. Ha a kontextus + horizont nem fér el a
+        modell ablakában (512), az eredeti eljárásra vált."""
+        torch, tok, mdl, dev = self.load()
+        max_ctx = int(self.spec["max_context"])
+        if min(len(df), lookback) + horizon > max_ctx:
+            return self.sample_closes_reference(df, horizon, samples, seed, lookback)
+        xn, x_stamp, y_stamp, mean, std = self._prepare(df, horizon, lookback)
+        gen = torch.Generator(device="cpu")
+        gen.manual_seed(int(seed) % (2 ** 31))
+        with torch.no_grad():
+            z = _cached_generate(torch, tok, mdl, dev, xn, x_stamp, y_stamp, horizon, samples, gen)
+        z = z * (std + 1e-5) + mean
+        return z[:, :, FEATURES.index("close")]
+
+    def sample_closes_reference(self, df: pd.DataFrame, horizon: int, samples: int, seed: int = 0,
+                                lookback: int = LOOKBACK) -> np.ndarray:
+        """Az eredeti eljárás (minden lépésben a teljes ablak újraszámolása): a gyorsítótárazott változat ellenőrzéséhez
+        és ahhoz az esethez, amikor a kontextus + horizont nem fér el az ablakban."""
         torch, tok, mdl, dev = self.load()
         from .model.kronos import sample_from_logits
         d = df[["open", "high", "low", "close", "volume"]].astype(float).tail(lookback).copy()
@@ -206,3 +238,128 @@ def load_model_cache_dir(base: Path) -> Path:
     d = Path(base) / "kronos_modellek"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Gyorsítótárazott (KV-cache) generálás. A Kronos-modell blokkjait (kronos/model/module.py) használja, a súlyokat nem
+# módosítja: az önfigyelés kulcsait / értékeit pozíciónként egyszer számolja ki. A RoPE-pozíciók abszolútak (0-tól),
+# ezért a gyorsítótár csak addig érvényes, amíg a teljes sorozat elfér a max. kontextusban (ezt a hívó ellenőrzi).
+# ---------------------------------------------------------------------------------------------------------------------
+
+def _rope(torch, rotary, pos0: int, n: int):
+    """cos / sin a pos0 .. pos0+n-1 pozíciókra, pontosan úgy számolva, mint a RotaryPositionalEmbedding."""
+    t = torch.arange(pos0 + n, device=rotary.inv_freq.device).type_as(rotary.inv_freq)
+    freqs = torch.einsum("i,j->ij", t, rotary.inv_freq)
+    emb = torch.cat((freqs, freqs), dim=-1)[pos0:pos0 + n]
+    return emb.cos()[None, None, :, :], emb.sin()[None, None, :, :]
+
+
+def _rotate_half(torch, x):
+    x1, x2 = x.chunk(2, dim=-1)
+    return torch.cat((-x2, x1), dim=-1)
+
+
+def _block_chunk(torch, F, blk, x, pos0: int, kbuf=None, vbuf=None):
+    """Egy TransformerBlock a pos0-tól kezdődő, n hosszú darabra. A korábbi pozíciók (0..pos0-1) rotált kulcsai és
+    értékei a kbuf / vbuf elején vannak (B, fej, T, fejdim); a darab kulcsai / értékei oda íródnak.
+    Ha nincs puffer (kbuf None), a darab a sorozat eleje (pos0 = 0), és a kulcsokat / értékeket visszaadja."""
+    att = blk.self_attn
+    B, n, _ = x.shape
+    h = blk.norm1(x)
+    q = att.q_proj(h).view(B, n, att.n_heads, att.head_dim).transpose(1, 2)
+    k = att.k_proj(h).view(B, n, att.n_heads, att.head_dim).transpose(1, 2)
+    v = att.v_proj(h).view(B, n, att.n_heads, att.head_dim).transpose(1, 2)
+    cos, sin = _rope(torch, att.rotary, pos0, n)
+    q = (q * cos) + (_rotate_half(torch, q) * sin)
+    k = (k * cos) + (_rotate_half(torch, k) * sin)
+    if kbuf is None:
+        o = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        kv = (k, v)
+    else:
+        kbuf[:, :, pos0:pos0 + n] = k
+        vbuf[:, :, pos0:pos0 + n] = v
+        K, V = kbuf[:, :, :pos0 + n], vbuf[:, :, :pos0 + n]
+        if n == 1:
+            o = F.scaled_dot_product_attention(q, K, V)
+        else:                                   # a darabon belül oksági, a korábbi pozíciókat mind látja
+            allow = torch.ones(n, pos0 + n, dtype=torch.bool, device=x.device).tril(diagonal=pos0)
+            o = F.scaled_dot_product_attention(q, K, V, attn_mask=allow)
+        kv = None
+    o = o.transpose(1, 2).contiguous().view(B, n, att.d_model)
+    x = x + att.out_proj(o)
+    x = x + blk.ffn(blk.norm2(x))
+    return x, kv
+
+
+def _stack_prefix(torch, F, blocks, x, total: int, batch: int):
+    """A közös előtag (batch 1) a blokkokon át; vissza: a kimenet és blokkonként a (batch, fej, total, fejdim)
+    méretű K / V puffer, amelynek eleje az előtag (minden mintára ugyanaz)."""
+    bufs = []
+    for blk in blocks:
+        x, (k, v) = _block_chunk(torch, F, blk, x, 0)
+        att = blk.self_attn
+        kb = k.new_empty(batch, att.n_heads, total, att.head_dim)
+        vb = v.new_empty(batch, att.n_heads, total, att.head_dim)
+        kb[:, :, :k.shape[2]] = k
+        vb[:, :, :v.shape[2]] = v
+        bufs.append((kb, vb))
+    return x, bufs
+
+
+def _sample_token(torch, F, logits, gen):
+    from .model.kronos import top_k_top_p_filtering
+    logits = logits / TEMPERATURE
+    logits = top_k_top_p_filtering(logits, top_k=0, top_p=TOP_P)
+    probs = F.softmax(logits, dim=-1)
+    return torch.multinomial(probs, num_samples=1, generator=gen)
+
+
+def _cached_generate(torch, tok, mdl, dev, xn, x_stamp, y_stamp, horizon: int, samples: int, gen):
+    """(samples, horizon, 6) normalizált kimenet - a Kronos auto_regressive_inference-ével azonos lépések, KV-cache-sel."""
+    import torch.nn.functional as F
+    S, L, H = int(samples), xn.shape[0], int(horizon)
+    T = L + H
+    x = torch.from_numpy(xn)[None].to(dev)
+    stamp = torch.from_numpy(np.concatenate([x_stamp, y_stamp], axis=0))[None].to(dev)
+    pre, post = tok.encode(x, half=True)                               # (1, L) - a kontextus minden mintára azonos
+    # 1) a modell: előtag egyszer, utána gyertyánként
+    h = mdl.embedding([pre, post]) + mdl.time_emb(stamp[:, :L])
+    h, bufs = _stack_prefix(torch, F, mdl.transformer, h, T, S)
+    ctx = h.new_empty(S, T, mdl.d_model)                               # a végső normalizált rejtett állapotok
+    ctx[:, :L] = mdl.norm(h)
+    ca = mdl.dep_layer.cross_attn                                      # a RoPE itt egyetlen lekérdezésnél identitás
+    ck = ctx.new_empty(S, ca.n_heads, T, ca.head_dim)
+    cv = ctx.new_empty(S, ca.n_heads, T, ca.head_dim)
+    ck[:, :, :L] = ca.k_proj(ctx[:1, :L]).view(1, L, ca.n_heads, ca.head_dim).transpose(1, 2)
+    cv[:, :, :L] = ca.v_proj(ctx[:1, :L]).view(1, L, ca.n_heads, ca.head_dim).transpose(1, 2)
+    gen_pre = pre.new_empty(S, H)
+    gen_post = post.new_empty(S, H)
+    for i in range(H):
+        cur = L + i
+        last = ctx[:, cur - 1]                                         # (S, d)
+        s1 = _sample_token(torch, F, mdl.head(last), gen)              # (S, 1)
+        q = ca.q_proj(mdl.embedding.emb_s1(s1)).view(S, 1, ca.n_heads, ca.head_dim).transpose(1, 2)
+        a = F.scaled_dot_product_attention(q, ck[:, :, :cur], cv[:, :, :cur])
+        a = ca.out_proj(a.transpose(1, 2).contiguous().view(S, 1, ca.d_model))[:, 0]
+        s2 = _sample_token(torch, F, mdl.head.cond_forward(mdl.dep_layer.norm(last + a)), gen)
+        gen_pre[:, i], gen_post[:, i] = s1.squeeze(-1), s2.squeeze(-1)
+        if i == H - 1:
+            break
+        h = mdl.embedding([s1, s2]) + mdl.time_emb(stamp[:, cur:cur + 1].expand(S, -1, -1))
+        for blk, (kb, vb) in zip(mdl.transformer, bufs):
+            h, _ = _block_chunk(torch, F, blk, h, cur, kb, vb)
+        c = mdl.norm(h)                                                # (S, 1, d)
+        ctx[:, cur] = c[:, 0]
+        ck[:, :, cur:cur + 1] = ca.k_proj(c).view(S, 1, ca.n_heads, ca.head_dim).transpose(1, 2)
+        cv[:, :, cur:cur + 1] = ca.v_proj(c).view(S, 1, ca.n_heads, ca.head_dim).transpose(1, 2)
+    # 2) a tokenizer dekódere: a kontextus egyszer, utána a generált rész mintánként (oksági figyelem)
+    zq = tok.post_quant_embed(tok.indices_to_bits([pre, post], half=True))       # (1, L, d)
+    zg = tok.post_quant_embed(tok.indices_to_bits([gen_pre, gen_post], half=True))  # (S, H, d)
+    for blk in tok.decoder:
+        zq, (k, v) = _block_chunk(torch, F, blk, zq, 0)
+        att = blk.self_attn
+        kb = k.new_empty(S, att.n_heads, T, att.head_dim)
+        vb = v.new_empty(S, att.n_heads, T, att.head_dim)
+        kb[:, :, :L], vb[:, :, :L] = k, v
+        zg, _ = _block_chunk(torch, F, blk, zg, L, kb, vb)
+    return tok.head(zg).float().cpu().numpy()
