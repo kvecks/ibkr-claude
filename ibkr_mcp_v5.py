@@ -62,8 +62,9 @@ VÁLTOZÁSOK
     profilban mutatja a Kronos-oszlopokat (ha be van kapcsolva), de döntést csak a 'kronos' profilban befolyásolnak.
     Ha a torch / a modell hiányzik, a letöltés hibás vagy időtúllépés van, a szerver és a rutin változatlanul fut,
     és jelzi, hogy a Kronos nem érhető el. Eredmények és korlátok: kutatas/EREDMENYEK_KRONOS.md.
-  - v6.2 (válságvédelem): a piaci szabály 2. lépcsője (market_exit_state; IBKR_MARKET_EXIT=0 kikapcsolja,
-    IBKR_MARKET_EXIT_BELOW / _ABOVE a küszöbök). KINT: zárási javaslat minden momentum-pozícióra („piaci kiszállás”),
+  - v6.2 (válságvédelem): a piaci szabály 2. lépcsője (market_exit_state; konfig: market_exit, market_exit_below = 0.95,
+    market_reentry_above = 1.00; IBKR_MARKET_EXIT=0 kikapcsolja, IBKR_MARKET_EXIT_BELOW / IBKR_MARKET_REENTRY_ABOVE
+    a küszöbök). KINT: zárási javaslat minden momentum-pozícióra („piaci kiszállás”),
     a vételi kapu tilt, nincs feltöltés, a napi rutin törli a szerver függő vételeit; állapotváltáskor naplóbejegyzés
     (MARKET_EXIT_ON / OFF) és state/market_exit.json. Látszik a status, a napi rutin, a PDF, a profil-leírások és a
     parancsok között; a run_backtest is modellezi. Időpont-helyes teszt 1997-2026 (lendulet): 20,7% / -66% helyett
@@ -245,7 +246,7 @@ class Config:
     # v6.2 válságvédelem (a piaci szabály 2. lépcsője): SPY < below x SMA200 -> KINT, SPY > above x SMA200 -> BENT
     market_exit: bool = field(default_factory=lambda: os.environ.get("IBKR_MARKET_EXIT", "1").strip() != "0")
     market_exit_below: float = _envf("IBKR_MARKET_EXIT_BELOW", 0.95)
-    market_exit_above: float = _envf("IBKR_MARKET_EXIT_ABOVE", 1.00)
+    market_reentry_above: float = _envf("IBKR_MARKET_REENTRY_ABOVE", 1.00)
 
 
 CFG = Config()
@@ -395,7 +396,7 @@ def profile_summary(c: Optional["Config"] = None) -> str:
         f"- max. {c.max_positions} pozíció, naponta max. {c.max_new_per_day} új, szektoronként max. {c.max_per_sector}",
         ("- piaci szabály: 1. lépcső - SPY < SMA200: az új pozíciók fél méretűek; 2. lépcső (válságvédelem) - ha a SPY "
          f"{c.market_exit_below:.2f} x SMA200 alá zár: KINT (minden momentum-pozíció zárása a következő záróáron, nincs "
-         f"vétel), és csak {c.market_exit_above:.2f} x SMA200 fölötti zárásnál BENT újra"
+         f"vétel), és csak {c.market_reentry_above:.2f} x SMA200 fölötti zárásnál BENT újra"
          if c.market_exit else "- piaci szabály: csak az 1. lépcső (a válságvédelem kikapcsolva: IBKR_MARKET_EXIT=0)"),
         f"- veszteségfék: napi -{c.max_daily_loss_pct * 100:.0f}%, heti -{c.max_weekly_loss_pct * 100:.0f}%, "
         f"csúcsról -{c.max_drawdown_pct * 100:.0f}% -> automatikus kill switch",
@@ -2010,12 +2011,12 @@ def market_exit_state(data: Optional[Dict[str, pd.DataFrame]] = None, record: bo
         out["text"] = (f"Piaci szabály (2. lépcső): ISMERETLEN - {out['warn']}; óvatosságból nincs új vétel, és nincs "
                        "kényszereladás")
         return out
-    key = (str(df.index[-1].date()), len(df), float(df["close"].iloc[-1]), c.market_exit_below, c.market_exit_above)
+    key = (str(df.index[-1].date()), len(df), float(df["close"].iloc[-1]), c.market_exit_below, c.market_reentry_above)
     if _MX_MEMO["key"] == key:
         res = dict(_MX_MEMO["val"])
     else:
         closes = df["close"].astype(float).values
-        off, ratio = market_exit_states(closes, c.market_exit_below, c.market_exit_above)
+        off, ratio = market_exit_states(closes, c.market_exit_below, c.market_reentry_above)
         now_out = bool(off[-1])
         k = len(off) - 1
         while k > 0 and off[k - 1] == now_out:
@@ -2025,7 +2026,7 @@ def market_exit_state(data: Optional[Dict[str, pd.DataFrame]] = None, record: bo
         res = {"known": True, "out": now_out, "since": str(df.index[k].date()), "asof": str(df.index[-1].date()),
                "spy": spy, "sma200": sma, "ratio": float(ratio[-1]),
                "to_exit": None if now_out else max(0.0, 1.0 - c.market_exit_below * sma / spy),
-               "to_reentry": max(0.0, c.market_exit_above * sma / spy - 1.0) if now_out else None,
+               "to_reentry": max(0.0, c.market_reentry_above * sma / spy - 1.0) if now_out else None,
                "_off": {str(d.date()): bool(o) for d, o in zip(df.index[-30:], off[-30:])}}
         _MX_MEMO.update(key=key, val=dict(res))
     out.update(res)
@@ -2044,7 +2045,7 @@ def market_exit_text(m: dict, c: Optional["Config"] = None) -> str:
         return m.get("text") or "Piaci szabály (2. lépcső): ISMERETLEN"
     tail = f"(SPY {m['spy']:.2f}, SMA200 {m['sma200']:.2f}, arány {m['ratio']:.3f}; {m['asof']} záró)"
     if m["out"]:
-        return (f"Piaci szabály: KINT {m['since']} óta - a visszatéréshez a SPY-nak {c.market_exit_above:.2f} x SMA200 "
+        return (f"Piaci szabály: KINT {m['since']} óta - a visszatéréshez a SPY-nak {c.market_reentry_above:.2f} x SMA200 "
                 f"fölé kell zárnia, ehhez "
                 f"kb. {m['to_reentry'] * 100:.1f}% emelkedés kell {tail}")
     return (f"Piaci szabály: BENT - a kiszállásig (SPY < {c.market_exit_below:.2f} x SMA200) még kb. "
@@ -3139,7 +3140,7 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
     off = np.zeros(len(idx), dtype=bool)            # v6.2: a piaci szabály 2. lépcsője (KINT) a teljes SPY-előzményből
     if cf.market_exit:
         sfull = data[BENCH]["close"].astype(float)
-        o_full, _ = market_exit_states(sfull.values, cf.market_exit_below, cf.market_exit_above)
+        o_full, _ = market_exit_states(sfull.values, cf.market_exit_below, cf.market_reentry_above)
         off = pd.Series(o_full, index=sfull.index).reindex(idx).ffill().fillna(False).values.astype(bool)
     rets = closes.pct_change()
     cost = cf.cost_bps_side / 1e4

@@ -755,10 +755,10 @@ class Bot:
                    + (f": {', '.join(held)}" if held else " (nincs nyitott momentum-pozíció)")
                    + ", a függő vételeket törli, és KINT alatt nem vesz. Az ETF-maghoz és a kézzel tartott egyéb "
                    "papírokhoz nem nyúl.\n"
-                   f"Visszatérés: ha a SPY {c.market_exit_above:.2f} x SMA200 fölé zár (ma ehhez kb. "
+                   f"Visszatérés: ha a SPY {c.market_reentry_above:.2f} x SMA200 fölé zár (ma ehhez kb. "
                    f"{self.pct(m['to_reentry'])} emelkedés kell).")
         else:
-            txt = (f"🟢 PIACI VISSZATÉRÉS ({self.day}): a SPY {c.market_exit_above:.2f} x SMA200 fölé zárt - {head}.\n"
+            txt = (f"🟢 PIACI VISSZATÉRÉS ({self.day}): a SPY {c.market_reentry_above:.2f} x SMA200 fölé zárt - {head}.\n"
                    f"A bot {would}ma ({self.day}) a záróáron (LOC) újra vesz a momentum-rangsor elejéről, a szokásos "
                    "méretezéssel.\n"
                    f"Újabb kiszállás: ha a SPY {c.market_exit_below:.2f} x SMA200 alá zár (ma ehhez kb. "

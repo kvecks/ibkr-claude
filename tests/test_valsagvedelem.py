@@ -171,6 +171,18 @@ def test_kikapcsolhato(valsag_env):
     assert all(p["size_scale"] == 0.5 for p in e.proposals())
 
 
+def test_konfig_nevek_es_kuszobok(valsag_env, load_server):
+    c = load_server().CFG
+    assert (c.market_exit, c.market_exit_below, c.market_reentry_above) == (True, 0.95, 1.00)
+    for prof in ("mag", "momentum", "lendulet"):
+        assert load_server(env={"IBKR_RISK_PROFILE": prof}).CFG.market_exit
+    # a visszatérési küszöb környezeti változóval állítható, és a szerver állapotgépe ezt használja
+    e = valsag_env(env={"IBKR_MARKET_REENTRY_ABOVE": "1.50", "IBKR_MARKET_EXIT_BELOW": "0.90"})
+    assert (e.srv.CFG.market_exit_below, e.srv.CFG.market_reentry_above) == (0.90, 1.50)
+    m = e.srv.market_exit_state()
+    assert m["known"] and m["out"] and "1.50 x SMA200" in e.srv.market_exit_text(m)
+
+
 def test_fajl_ellentmondas_figyelmeztet(valsag_env):
     e = valsag_env()
     m = e.srv.market_exit_state()

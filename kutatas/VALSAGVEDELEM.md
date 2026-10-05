@@ -24,7 +24,7 @@
 - **Hatókör:** mindegyik momentum-profilban alapból be van kapcsolva (`mag`, `momentum`, `lendulet`, és így a
   `kronos` is).
   - Kikapcsolás: `IBKR_MARKET_EXIT=0`.
-  - Küszöbök: `IBKR_MARKET_EXIT_BELOW` (0,95), `IBKR_MARKET_EXIT_ABOVE` (1,00).
+  - Küszöbök: `market_exit_below` = 0,95 (`IBKR_MARKET_EXIT_BELOW`), `market_reentry_above` = 1,00 (`IBKR_MARKET_REENTRY_ABOVE`).
 - **Ismeretlen állapot:** ha nincs SPY-adat, kevesebb mint 400 nap van, vagy az utolsó gyertya 3 kereskedési
   napnál régebbi. Ilyenkor nincs új vétel, nincs kényszereladás, és figyelmeztetés megy.
 
@@ -112,7 +112,9 @@ mag visszatöltését. Így modellezve a különbség kicsi:
 - 25–40%-os követő stop;
 - kill switch automatikus visszatéréssel;
 - „pánikszűrő”: 1997–2026-ban jónak látszott, 1929–1996-ban semmit nem javított;
-- gyorsabb visszatérés SMA50 fölött.
+- gyorsabb visszatérés SMA50 fölött;
+- más papírválasztó jelek: reziduális momentum, 6-1 és 12-7 momentum, 52 hetes csúcs és „béka a fazékban”
+  (3 papírnál mind gyengébb volt a 12-1 momentumnál).
 
 ## A vészfék (kill switch) és a piaci szabály
 
@@ -126,20 +128,3 @@ mag visszatöltését. Így modellezve a különbség kicsi:
     technikai hiba (adat, megbízások, kapcsolat), és a piaci szabály BENT, kapcsold ki a jelszóval (a csúcs
     nullázódik). A teszt szerint, ha soha nem kapcsolod vissza, a lendulet évi ~23% helyett ~8%-ot hozott volna; ha
     néhány napon belül visszakapcsolod, gyakorlatilag semmit nem veszítesz.”
-
-## A vételi kör javítása (a feladat opcionális része)
-
-Már a v6.0-ban elkészült ([PR #3](https://github.com/kvecks/ibkr-claude/pull/3)): a napi rutin csak a tartási
-határon belülről vesz (havi fordulón top-N, egyébként top-2N), a kutatási motorban `entry_pool="lim"`.
-
-A számok az `EREDMENYEK.md` 5. szakaszában vannak:
-- **A vételt követő 4 napon belüli zárások aránya** (top-3N → tartási határ):
-  - lendulet: 32% → 23%;
-  - momentum: 45% → 26%;
-  - mag: 44% → 26%.
-- **Zárások évente:**
-  - lendulet: 32 → 28;
-  - momentum: 68 → 49;
-  - mag: 67 → 49.
-- **Évi hozam:** lendulet változatlan (20,7%), momentum 18,6% → 19,6%, mag 15,2% → 15,1%.
-- Külön commit nem kellett hozzá: a javítás már a main-ben van.
