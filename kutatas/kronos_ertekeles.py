@@ -277,9 +277,10 @@ def random_control(P, days: List[int], members_fn, step: int, seeds: int = 200, 
         ts.append(s["t"])
         ms.append(s["mean"])
     ts, ms = np.array(ts), np.array(ms)
-    return {"mean_ic": float(np.mean(ms)), "sd_ic": float(np.std(ms)), "t_p95_abs": float(np.percentile(np.abs(ts), 95)),
+    return {"mean_ic": float(np.mean(ms)), "sd_ic": float(np.std(ms)), "max_ic": float(np.max(ms)),
+            "t_p95_abs": float(np.percentile(np.abs(ts), 95)),
             "share_t_ge_2": float(np.mean(ts >= 2.0)), "share_abs_t_ge_2": float(np.mean(np.abs(ts) >= 2.0)),
-            "seeds": seeds}
+            "share_rule": float(np.mean((ms >= IC_MIN) & (ts >= T_MIN))), "seeds": seeds}
 
 
 def evaluate(P, fc: Optional[pd.DataFrame], step_all: int = 5, seeds: int = 200) -> dict:
@@ -412,7 +413,8 @@ def fmt_report(res: dict) -> str:
     for k in ("a", "b", "c"):
         r = c["random"][k]
         L.append(f"  véletlen előrejelzés, {k}) ({r['seeds']} mag): átlagos IC {r['mean_ic']:+.4f} (szórás "
-                 f"{r['sd_ic']:.4f}), |t| 95. percentilise {r['t_p95_abs']:.2f}, t >= 2: {r['share_t_ge_2'] * 100:.1f}%")
+                 f"{r['sd_ic']:.4f}, legnagyobb {r['max_ic']:+.4f}), |t| 95. percentilise {r['t_p95_abs']:.2f}, "
+                 f"t >= 2: {r['share_t_ge_2'] * 100:.1f}%, a szabályon átmenne: {r['share_rule'] * 100:.1f}%")
     L += ["", "Volatilitás (20 napos, évesített; RMSE / MAE / torzítás / QLIKE / keresztmetszeti rang-IC):"]
     for kor, v in res["vol"].items():
         L.append(f"  {kor} ({v['n']} megfigyelés, ebből Kronos-előrejelzés: {v['kronos_n']}):")
@@ -496,11 +498,11 @@ def main():
         print(f"\n-> {VERDICT}")
     else:
         df = simulate(P)
-        g = df.groupby("ic")[["cagr", "maxdd"]].agg(["mean", "std"])
-        print(g.to_string())
         out = OUT / "szimulacio.csv"
         out.parent.mkdir(parents=True, exist_ok=True)
         df.to_csv(out, index=False)
+        g = df.groupby(df["ic"].astype(str))[["CAGR", "MaxDD", "Sharpe"]].agg(["mean", "std", "min", "max"])
+        print(g.to_string())
         print(f"-> {out}")
 
 
