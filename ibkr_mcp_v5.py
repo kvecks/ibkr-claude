@@ -60,6 +60,10 @@ VÁLTOZÁSOK
     profilban mutatja a Kronos-oszlopokat (ha be van kapcsolva), de döntést csak a 'kronos' profilban befolyásolnak.
     Ha a torch / a modell hiányzik, a letöltés hibás vagy időtúllépés van, a szerver és a rutin változatlanul fut,
     és jelzi, hogy a Kronos nem érhető el. Eredmények és korlátok: kutatas/EREDMENYEK_KRONOS.md.
+  - Paper bot (bot/ibkr_bot.py, leírás: bot/BOT.md): minden kereskedési napon 15:40-kor (New York) automatikusan
+    futtatja ezt a stratégiát, KIZÁRÓLAG paper számlán, ugyanazzal a kockázati kapuval; ehhez a napi rutin döntési
+    része külön függvény lett (daily_plan), a vételi méretezés közös (proposal_order), a végrehajtás pedig más
+    megbízástípust (LOC) is fogad.
 
 Függőségek:
   pip install "mcp>=1.10" ib_async numpy pandas
@@ -3126,23 +3130,30 @@ def _ref_seen(ib, orders: List[dict], ref: str) -> bool:
     return False
 
 
-def execute_buy(ib, ibm, tok: str, rec: dict) -> str:
-    """Kapu (élő adatokkal) -> limit vétel (szülő, DAY) + védő stop (gyerek, GTC), státusz-ellenőrzéssel."""
+def execute_buy(ib, ibm, tok: str, rec: dict, parent_fn=None, result: Optional[dict] = None) -> str:
+    """Kapu (élő adatokkal) -> limit vétel (szülő, DAY) + védő stop (gyerek, GTC), státusz-ellenőrzéssel.
+    parent_fn(qty, limit, ref, account) -> megbízás: más szülő-típus (a paper bot LOC-ot küld); result: a hívó
+    számára kitöltött állapot (status, order_type, rejected, blocked, duplicate, msg)."""
+    res = result if result is not None else {}
     p = rec["params"]
     sym, qty, lim, stop = p["symbol"], int(p["qty"]), _px(p["limit"]), _px(p["stop"])
     ref = rec["ref"]
     ctx = build_context(ib, ibm, sym)
     if _ref_seen(ib, ctx["orders"], ref):
+        res["duplicate"] = True
         return f"A(z) {ref} megbízás már be van küldve - nem küldöm újra. Részletek: order_status('{tok}')."
     reasons, warns = risk_check_buy({"symbol": sym, "qty": qty, "limit": lim, "stop": stop}, ctx, rec.get("checks"))
     if reasons:
         journal("BLOCKED", token=tok, order=p, reasons=reasons)
+        res.update(blocked=True, msg="; ".join(reasons))
         return "ELUTASÍTVA a kockázati kapun (megerősítéskor, élő adatokkal):\n" + "\n".join(f"- {x}" for x in reasons)
     ex = exposure_info(ctx)
     is_new = sym not in ex["held_syms"] and sym not in ex["pending_syms"]
     acc = ctx["acct"].get("account") or ""
     c = ctx["contract"]
-    parent = ibm.LimitOrder("BUY", qty, lim, tif="DAY", outsideRth=CFG.outside_rth, orderRef=ref, account=acc)
+    parent = parent_fn(qty, lim, ref, acc) if parent_fn else \
+        ibm.LimitOrder("BUY", qty, lim, tif="DAY", outsideRth=CFG.outside_rth, orderRef=ref, account=acc)
+    res["order_type"] = getattr(parent, "orderType", "LMT")
     parent.orderId = ib.client.getReqId()
     parent.transmit = False
     child = ibm.StopOrder("SELL", qty, stop, tif="GTC", parentId=parent.orderId, orderRef=ref, account=acc)
@@ -3152,20 +3163,30 @@ def execute_buy(ib, ibm, tok: str, rec: dict) -> str:
     tp = ib.placeOrder(c, parent)
     tc = ib.placeOrder(c, child)
     sp, sc = _await(ib, [tp, tc])
-    journal("PLACED", token=tok, order=p, status=[sp, sc], quote=ctx.get("quote"), mode=mode_label())
+    journal("PLACED", token=tok, order=p, status=[sp, sc], quote=ctx.get("quote"), mode=mode_label(),
+            order_type=res["order_type"])
+    res["status"] = sp
     if sp in BAD_STATES:
+        res.update(rejected=True, msg=_trade_msgs(tp) or sp)
+        if sc not in BAD_STATES and tc.orderStatus.status not in CANCELLED_STATES:
+            try:                                     # az IB a gyereket is törli; biztonságból mi is
+                ib.cancelOrder(child)
+            except Exception:
+                log.exception("a védő stop (gyerek) törlése")
         return f"Az IB ELUTASÍTOTTA a vételt ({sp}): {_trade_msgs(tp) or 'nincs részlet'}. Nem nyílt pozíció."
     if p.get("half"):
         half_positions_update(add=sym)               # jó rezsimben a napi rutin feltöltést javasol rá
     elif p.get("topup"):
         half_positions_update(remove=sym)
-    head = f"BEKÜLDVE ({mode_label()}): BUY {qty} {sym} @ {lim:.2f} limit (DAY) | státusz: {sp}"
+    head = (f"BEKÜLDVE ({mode_label()}): BUY {qty} {sym} @ {lim:.2f} "
+            + ("limit (DAY)" if res["order_type"] == "LMT" else f"{res['order_type']} (a záróáron)") + f" | státusz: {sp}")
     if sc in BAD_STATES:
         filled = _fnum(tp.orderStatus.filled, 0.0) or 0.0
         if filled <= 0:
             ib.cancelOrder(parent)
             _await_cancel(ib, [tp])
             journal("PROTECT_FAIL_CANCEL", token=tok, msg=_trade_msgs(tc))
+            res.update(aborted=True, msg=f"a védő stopot az IB elutasította ({_trade_msgs(tc) or sc}); a vétel visszavonva")
             return (f"A védő stopot az IB elutasította ({_trade_msgs(tc) or sc}), ezért a vételt VISSZAVONTAM "
                     f"(státusz: {tp.orderStatus.status}). Nem nyílt pozíció.")
         s2 = ibm.StopOrder("SELL", int(filled), stop, tif="GTC", orderRef=ref + "-P", account=acc)
@@ -3185,20 +3206,27 @@ def execute_buy(ib, ibm, tok: str, rec: dict) -> str:
     return txt
 
 
-def execute_close(ib, ibm, tok: str, rec: dict) -> str:
-    """Zárás: előbb a védő stop(ok) törlése / átméretezése (ne nyílhasson short), aztán piacképes SELL limit."""
+def execute_close(ib, ibm, tok: str, rec: dict, order_fn=None, until_filled: bool = True,
+                  result: Optional[dict] = None) -> str:
+    """Zárás: előbb a védő stop(ok) törlése / átméretezése (ne nyílhasson short), aztán piacképes SELL limit.
+    order_fn(plan, account) -> megbízás: más záró típus (a paper bot LOC-ot küld; ilyenkor until_filled=False, mert a
+    záróáron teljesül); result: a hívó számára kitöltött állapot (status, filled, qty, limit, order_type, rejected)."""
+    res = result if result is not None else {}
     p = rec["params"]
     sym, ref = p["symbol"], rec["ref"]
     ctx = build_context(ib, ibm, sym, need_pnl=False)
     if _ref_seen(ib, ctx["orders"], ref):
+        res["duplicate"] = True
         return f"A(z) {ref} záró megbízás már be van küldve - nem küldöm újra. Részletek: order_status('{tok}')."
     plan = plan_close(sym, int(p.get("qty") or 0), ctx)
     if plan["reasons"]:
         journal("CLOSE_BLOCKED", token=tok, reasons=plan["reasons"])
+        res.update(blocked=True, msg="; ".join(plan["reasons"]))
         return "A zárás most nem indítható:\n" + "\n".join(f"- {x}" for x in plan["reasons"])
     c = ctx["contract"]
     acc = ctx["acct"].get("account") or ""
     stop_px = max([o["aux"] or 0.0 for o in plan["stops"]] or [0.0])
+    res["stop_px"] = stop_px
     changed = []
     for kind, o, newq in plan["actions"]:
         t = o["trade"]
@@ -3217,23 +3245,31 @@ def execute_close(ib, ibm, tok: str, rec: dict) -> str:
         hit = [o for k, o, _, t in changed if t.orderStatus.status == "Filled"]
         if hit:
             journal("CLOSE_ABORT_STOP_FILLED", token=tok, orders=[o["orderId"] for o in hit])
+            res.update(aborted=True, msg="a védő stop közben teljesült, záró megbízás nem ment ki")
             return ("A védő stop közben teljesült (" + ", ".join(f"#{o['orderId']}" for o in hit) + "), a pozíció "
                     "(részben) már zárult - záró megbízást NEM küldtem (különben short nyílhatna). Nézd meg: status.")
         bad = [o for k, o, _, t in changed if k == "cancel" and t.orderStatus.status not in CANCELLED_STATES]
         if bad:
             journal("CLOSE_ABORT_STOP", token=tok, orders=[o["orderId"] for o in bad])
+            res.update(aborted=True, msg="a védő stop törlését az IB nem igazolta vissza, záró megbízás nem ment ki")
             return ("A védő stop törlését az IB nem igazolta vissza (" + ", ".join(f"#{o['orderId']}" for o in bad)
                     + "), ezért a záró megbízást NEM küldtem be (különben short nyílhatna). Ellenőrizd TWS-ben.")
     token_update(tok, submitted=True)
-    order = ibm.LimitOrder("SELL", int(plan["qty"]), plan["limit"], tif="DAY", outsideRth=CFG.outside_rth,
-                           orderRef=ref, account=acc)
+    order = order_fn(plan, acc) if order_fn else \
+        ibm.LimitOrder("SELL", int(plan["qty"]), plan["limit"], tif="DAY", outsideRth=CFG.outside_rth, orderRef=ref,
+                       account=acc)
+    res.update(order_type=getattr(order, "orderType", "LMT"), qty=int(plan["qty"]),
+               limit=_fnum(getattr(order, "lmtPrice", None), plan["limit"]))
     t = ib.placeOrder(c, order)
-    st = _await(ib, [t], timeout=10.0, until_filled=True)[0]
+    st = _await(ib, [t], timeout=10.0, until_filled=until_filled)[0]
     filled = _fnum(t.orderStatus.filled, 0.0) or 0.0
+    res.update(status=st, filled=filled, rejected=bool(st in BAD_STATES and filled <= 0),
+               msg=_trade_msgs(t) if st in BAD_STATES else "")
     journal("CLOSE", token=tok, symbol=sym, qty=plan["qty"], limit=plan["limit"], status=st, filled=filled,
             stop_actions=[(k, o["orderId"], n) for k, o, n, _ in changed], mode=mode_label())
-    lines = [f"ZÁRÁS ({mode_label()}): SELL {plan['qty']} {sym} @ {plan['limit']:.2f} limit "
-             f"(ár {plan['ref']:.2f} - {CFG.close_slippage_pct * 100:.1f}%) | státusz: {st}, teljesült: {filled:g} db"]
+    lines = [f"ZÁRÁS ({mode_label()}): SELL {plan['qty']} {sym} @ {res['limit']:.2f} "
+             + (f"limit (ár {plan['ref']:.2f} - {CFG.close_slippage_pct * 100:.1f}%)" if res["order_type"] == "LMT"
+                else f"{res['order_type']} (a záróáron)") + f" | státusz: {st}, teljesült: {filled:g} db"]
     for kind, o, newq, _ in changed:
         lines.append(f"Védő stop #{o['orderId']}: " + ("törölve" if kind == "cancel" else f"átméretezve {o['qty']:g} -> {newq} db"))
     if st in BAD_STATES and filled <= 0:
@@ -3248,9 +3284,12 @@ def execute_close(ib, ibm, tok: str, rec: dict) -> str:
         else:
             lines.append(f"A záró megbízást az IB elutasította ({msg}). A pozíció változatlan.")
         return "\n".join(lines)
-    if filled < plan["qty"]:
+    if filled < plan["qty"] and res["order_type"] == "LMT":
         lines.append("A záró megbízás még nem teljesült teljesen; DAY limitként tovább dolgozik. Amíg nem teljesül, "
                      "erre a részre nincs stop. Ellenőrizd pár perc múlva: status.")
+    elif filled < plan["qty"]:
+        lines.append("A záró megbízás a záróáron teljesül; ha a záróár a limit alatt van, nem teljesül, és erre a "
+                     "részre addig nincs stop (a bot másnap pótolja).")
     return "\n".join(lines)
 
 
@@ -3482,7 +3521,9 @@ def _rset(**kw) -> None:
         _ROUTINE.update(kw)
 
 
-def run_daily_routine(progress=lambda m: None) -> str:
+def daily_plan(progress=lambda m: None) -> dict:
+    """A napi rutin döntési része (a fájlok, a napló és a PDF nélkül): adat, rezsim, rangsor, számla, zárási és vételi
+    javaslatok. A run_daily_routine és a paper bot (bot/ibkr_bot.py) is ezt használja."""
     uni = universe()
     syms = [BENCH] + [s for s in uni if s != BENCH]          # a SPY kell a rezsimhez: elsőként töltjük le
     progress("árfolyamok letöltése")
@@ -3598,6 +3639,18 @@ def run_daily_routine(progress=lambda m: None) -> str:
             proposals += topup_proposals(ctx, data, reg, exits, proposals)
         except Exception:
             log.exception("feltöltési javaslat")
+    return {"uni": uni, "syms": syms, "data": data, "src": src, "missing": missing, "cnt": cnt, "reg": reg,
+            "rank": rank, "ctx": ctx, "ctx_err": ctx_err, "blockers": blockers, "proposals": proposals,
+            "skipped": skipped, "issues": issues, "exits": exits, "pool": pool, "kr_fc": kr_fc, "kr_note": kr_note,
+            "kr_used": kr_used, "half_now": half_now}
+
+
+def run_daily_routine(progress=lambda m: None) -> str:
+    P = daily_plan(progress)
+    syms, data, missing, cnt, reg, rank, ctx = (P[k] for k in ("syms", "data", "missing", "cnt", "reg", "rank", "ctx"))
+    blockers, proposals, skipped, issues, exits, pool = (P[k] for k in ("blockers", "proposals", "skipped", "issues",
+                                                                         "exits", "pool"))
+    kr_fc, kr_note, kr_used = P["kr_fc"], P["kr_note"], P["kr_used"]
     payload = {"created": time.time(), "asof": _asof_key(), "items": proposals, "blockers": blockers}
     with state_tx():
         _write_json(PROPOSALS_FILE, payload)
@@ -4050,6 +4103,40 @@ def daily_routine_status() -> str:
     return _routine_text()
 
 
+def proposal_order(item: dict, ctx: dict, limit: float) -> Tuple[Optional[dict], str]:
+    """Egy napi-rutin javaslatból élő adatokkal számolt megbízás (a „vétel N” és a paper bot közös része):
+    ({"symbol", "qty", "limit", "stop", ["half" | "topup"]}, a méretet meghatározó korlát) vagy (None, ok)."""
+    sym = item["symbol"]
+    limit = _px(limit)
+    stop = _px(default_stop(limit))                  # a vészstop az élő limitárból számol, nem a tegnapi záróból
+    ex = exposure_info(ctx)
+    acct = ctx["acct"]
+    avail = acct.get("avail_usd")
+    topup = item.get("kind") == "feltöltés"
+    if topup:                                        # fél méretben vett pozíció feltöltése teljes méretre, élő árral
+        held = int(sum(p["qty"] for p in ctx["positions"].values()
+                       if p["symbol"] == sym and p.get("sec", "STK") == "STK" and p["qty"] > 0))
+        if held <= 0:
+            return None, "már nincs ilyen pozíció, nincs mit feltölteni."
+        tgt = size_position(acct.get("equity_usd"), limit, stop, ex["held_usd"] + ex["pending_usd"] - held * limit, None)
+        add = int(tgt["shares"]) - held
+        if avail is not None:
+            add = min(add, int(max(0.0, avail - ex["pending_usd"] - 2.0) // limit))
+        sz = {"shares": max(add, 0), "binding": f"feltöltés {held} -> {held + max(add, 0)} db (teljes méret)"}
+    else:
+        sz = size_position(acct.get("equity_usd"), limit, stop, ex["held_usd"] + ex["pending_usd"],
+                           (avail - ex["pending_usd"]) if avail is not None else None,
+                           cfg=half_cfg() if float(item.get("size_scale", 1.0)) < 1.0 else None)
+    if sz["shares"] <= 0:
+        return None, f"a méretezés most 0 db-ot ad ({sz['binding']}), nincs mit beküldeni."
+    order = {"symbol": sym, "qty": int(sz["shares"]), "limit": limit, "stop": stop}
+    if topup:
+        order["topup"] = True
+    elif float(item.get("size_scale", 1.0)) < 1.0:
+        order["half"] = True                         # jó rezsimben a napi rutin ezt feltöltésre javasolja
+    return order, sz["binding"]
+
+
 @_tool
 def prepare_proposal_order(proposal_no: int) -> str:
     """A napi rutin N. javaslatából vételi tokent készít: élő árral újraszámolja a limitet, a stopot és a
@@ -4071,33 +4158,13 @@ def prepare_proposal_order(proposal_no: int) -> str:
     ref = q.get("ask") or q.get("last")
     if not ref or not q.get("fresh"):
         return f"{sym}: nincs friss ár (zárt piac / nincs adat), most nem készíthető megbízás."
-    limit = _px(ref * 1.001)
-    stop = _px(default_stop(limit))                  # a vészstop az élő limitárból számol, nem a tegnapi záróból
+    order, binding = proposal_order(item, ctx, _px(ref * 1.001))
+    if order is None:
+        return f"{sym}: {binding}"
+    limit, stop = order["limit"], order["stop"]
+    sz = {"binding": binding}
+    topup = bool(order.get("topup"))
     ex = exposure_info(ctx)
-    acct = ctx["acct"]
-    avail = acct.get("avail_usd")
-    topup = item.get("kind") == "feltöltés"
-    if topup:                                        # fél méretben vett pozíció feltöltése teljes méretre, élő árral
-        held = int(sum(p["qty"] for p in ctx["positions"].values()
-                       if p["symbol"] == sym and p.get("sec", "STK") == "STK" and p["qty"] > 0))
-        if held <= 0:
-            return f"{sym}: már nincs ilyen pozíció, nincs mit feltölteni."
-        tgt = size_position(acct.get("equity_usd"), limit, stop, ex["held_usd"] + ex["pending_usd"] - held * limit, None)
-        add = int(tgt["shares"]) - held
-        if avail is not None:
-            add = min(add, int(max(0.0, avail - ex["pending_usd"] - 2.0) // limit))
-        sz = {"shares": max(add, 0), "binding": f"feltöltés {held} -> {held + max(add, 0)} db (teljes méret)"}
-    else:
-        sz = size_position(acct.get("equity_usd"), limit, stop, ex["held_usd"] + ex["pending_usd"],
-                           (avail - ex["pending_usd"]) if avail is not None else None,
-                           cfg=half_cfg() if float(item.get("size_scale", 1.0)) < 1.0 else None)
-    if sz["shares"] <= 0:
-        return f"{sym}: a méretezés most 0 db-ot ad ({sz['binding']}), nincs mit beküldeni."
-    order = {"symbol": sym, "qty": int(sz["shares"]), "limit": limit, "stop": stop}
-    if topup:
-        order["topup"] = True
-    elif float(item.get("size_scale", 1.0)) < 1.0:
-        order["half"] = True                         # jó rezsimben a napi rutin ezt feltöltésre javasolja
     checks = data_checks(sym, sorted(ex["held_syms"] | ex["pending_syms"]))
     reasons, warns = risk_check_buy(order, ctx, checks)
     if reasons:

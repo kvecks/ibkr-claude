@@ -77,7 +77,7 @@ class FakeIB:
     def __init__(self, account: str = "DU1234567", equity: float = 20_000.0, cash: Optional[float] = None,
                  prices: Optional[Dict[str, float]] = None, today: Optional[dt.date] = None, client_id: int = 7311,
                  daily_pnl: float = 0.0, market_open: bool = True, fill_buys: bool = False, fill_sells: bool = True,
-                 accounts: Optional[List[str]] = None):
+                 accounts: Optional[List[str]] = None, reject_loc: bool = False):
         self.account = account
         self.accounts = accounts if accounts is not None else [account]
         self.equity = float(equity)
@@ -89,6 +89,7 @@ class FakeIB:
         self.daily_pnl = daily_pnl
         self.market_open = market_open
         self.fill_buys, self.fill_sells = fill_buys, fill_sells
+        self.reject_loc = reject_loc            # a LOC megbízástípust az IB elutasítja (a bot tartalék útvonalához)
         self.positions_: Dict[str, dict] = {}
         self._trades: List[Trade] = []
         self._fills: List[SimpleNamespace] = []
@@ -245,6 +246,11 @@ class FakeIB:
         self._fills.append(SimpleNamespace(contract=c, execution=SimpleNamespace(
             side="BOT" if sign > 0 else "SLD", shares=q, price=price, orderRef=t.order.orderRef,
             orderId=t.order.orderId, time=dt.datetime.combine(self.today, dt.time(15, 50)))))
+        grp = getattr(t.order, "ocaGroup", "")
+        if grp:                                        # OCA-csoport: a többi tag törlődik
+            for o in self._trades:
+                if o is not t and getattr(o.order, "ocaGroup", "") == grp and o.orderStatus.status not in ("Filled",):
+                    o.orderStatus.status = "Cancelled"
         # a teljesült szülő gyereke (védő stop) életbe lép
         for ch in self._trades:
             if ch.order.parentId == t.order.orderId and ch.order.clientId == t.order.clientId:
@@ -262,7 +268,14 @@ class FakeIB:
         order.clientId = self.client_id
         order.permId = next(self._perm)
         status = "PreSubmitted" if order.orderType == "STP" else "Submitted"
+        if order.orderType == "LOC" and self.reject_loc:
+            status = "Inactive"
         t = Trade(contract, order, status)
+        if status == "Inactive":
+            t.log.append(SimpleNamespace(message="Order type LOC is not supported (teszt)"))
+            for ch in self._trades:                    # a bracket-gyerek a szülővel együtt elbukik
+                if ch.order.parentId == order.orderId and ch.order.clientId == order.clientId:
+                    ch.orderStatus.status = "Cancelled"
         self._trades.append(t)
         self.placed.append(t)
         if order.orderType in ("LMT", "MKT"):
@@ -274,6 +287,24 @@ class FakeIB:
             elif order.action == "BUY" and self.fill_buys:
                 self._fill(t, float(px))
         return t
+
+    def auction(self, prices: Optional[Dict[str, float]] = None) -> None:
+        """Záró aukció: a LOC megbízások a záróáron teljesülnek, ha a limit engedi."""
+        for t in list(self._trades):
+            if t.order.orderType != "LOC" or t.orderStatus.status in ("Filled", "Cancelled", "Inactive"):
+                continue
+            px = float((prices or {}).get(t.contract.symbol, self.prices.get(t.contract.symbol)))
+            ok = px <= t.order.lmtPrice if t.order.action == "BUY" else px >= t.order.lmtPrice
+            if ok:
+                self._fill(t, px)
+            else:
+                t.orderStatus.status = "Cancelled"
+                for ch in self._trades:
+                    if ch.order.parentId == t.order.orderId and ch.order.clientId == t.order.clientId:
+                        ch.orderStatus.status = "Cancelled"
+
+    def reqExecutions(self, flt=None):
+        return list(self._fills)
 
     def cancelOrder(self, order: Order):
         t = self._find(order)
