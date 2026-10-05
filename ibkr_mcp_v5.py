@@ -1,5 +1,5 @@
 """
-IBKR Quant MCP szerver  -  v5.2  (egyesített, javított változat, kockázati és momentum-profilokkal, egyszerű parancsokkal)
+IBKR Quant MCP szerver  -  v5.3  (egyesített, javított változat, kockázati és momentum-profilokkal, egyszerű parancsokkal)
 
 A v2.0 kockázati/kvant magja + a v2.1 eszközei egy fájlban, az átnézés során talált hibák javításával.
 Önállóan futó MCP szerver az Interactive Brokers (TWS / IB Gateway) mellé.
@@ -58,6 +58,12 @@ VÁLTOZÁSOK a v2.0 / v2.1-hez képest (röviden)
     (legfeljebb 30 napos) listát, ennek híján a régi 49 papíros FALLBACK_UNIVERSE-t használja; a napi rutin nem áll le.
     Az S&P 500-ból kikerült, de még tartott papírra zárást javasol. A backtest-jegyzetekben és a PDF-ben kifejezett
     figyelmeztetés: a backtest a mai komponenseken fut (túlélési torzítás). Új beállítás: IBKR_UNIVERSE_SOURCE.
+  - v5.3: két kísérleti, nagy kockázatú profil, CSAK PAPER számlán (éles porton a kapu minden vételt tilt):
+    'agressziv_alpha' (a számla fele 3x félvezető-ETF SOXL, ha a SPY és a SOXX SMA50-e is az SMA200 fölött van a hét
+    utolsó záróárán, egyébként TLT; a másik fele 3 momentum-papír a 'lendulet' szabályaival) és 'tokeattetes_mag' (a
+    számla 70%-a 3x S&P 500 ETF UPRO a SPY heti SMA50/200 jelével és napi volatilitás-fékkel, egyébként TLT; 30% 3 papír).
+    A napi rutin javasolja az ETF-váltást és a visszaigazítást, a run_backtest a valódi ETF-árfolyamokkal számol.
+    Kutatás: kutatas/HIGH_RISK.md (tőkeáttételes ETF-ek, koncentrált Kelly + szűk ATR-stop, volumen-kitörés).
 
 Függőségek:
   pip install "mcp>=1.10" ib_async yfinance numpy pandas matplotlib reportlab tzdata lxml
@@ -71,7 +77,7 @@ Fontosabb környezeti változók (mind opcionális):
   IBKR_ALLOW_LIVE=YES (éles engedélyezés), IBKR_CONFIRM_PHRASE (a megerősítő jelszó),
   IBKR_MARKET_DATA_TYPE (1 = élő, 3 = késleltetett), IBKR_DATA_SOURCE (auto|ib|yahoo),
   IBKR_OUT_DIR, IBKR_UNIVERSE=AAPL,MSFT,... (kézi univerzum), IBKR_UNIVERSE_SOURCE (sp500 = dinamikus S&P 500, alap |
-  fix = a régi 49 papíros lista), IBKR_RISK_PROFILE (konzervativ|agressziv|momentum|mag|lendulet - alapérték; menet közben a
+  fix = a régi 49 papíros lista), IBKR_RISK_PROFILE (konzervativ|agressziv|momentum|mag|lendulet|agressziv_alpha|tokeattetes_mag - alapérték; menet közben a
   set_risk_profile eszközzel, jelszóval váltható), IBKR_PRICING (fixed|tiered - a jutalékszámításhoz)
   -  a kockázati limitek: lásd a Config osztályt és a RISK_PROFILES táblát.
   v5.0: IBKR_SIGNAL (ram = volatilitással korrigált 12-1 momentum, mom = nyers 12-1 momentum),
@@ -118,9 +124,9 @@ try:                                              # mcp >= 2.0
 except ImportError:                               # mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer
 
-VERSION = "5.2"
+VERSION = "5.3"
 SERVER_INSTRUCTIONS = (
-    "IBKR kvant szerver v5.2. Vételi megbízás csak két lépésben adható: a prepare_order, prepare_proposal_order vagy "
+    "IBKR kvant szerver v5.3. Vételi megbízás csak két lépésben adható: a prepare_order, prepare_proposal_order vagy "
     "prepare_option_order ad egy tokent, majd a confirm_order(token, phrase) küldi be. A jelszót (phrase) mindig a "
     "felhasználónak kell begépelnie a chatbe; soha ne töltsd ki helyette, és ne találd ki. Ugyanez a jelszó kell a "
     "kockázati profil váltásához (set_risk_profile) is. Pozíció zárása: prepare_close_position, majd confirm_order. "
@@ -235,6 +241,15 @@ class Config:
     core_frac: float = 0.0                                # ETF-mag aránya (csak a 'mag' profilban; a backtest ezzel számol)
     core_symbols: str = field(default_factory=lambda: os.environ.get(
         "IBKR_CORE_SYMBOLS", "CSPX,VUAA,SXR8,VUSA,IUSA").strip().upper())
+    # v5.3: tőkeáttételes ETF-rész (csak az 'agressziv_alpha' és a 'tokeattetes_mag' profilban; lev_frac = 0: nincs)
+    lev_frac: float = 0.0                                 # a számla ekkora része megy a tőkeáttételes rezsim-ETF-be
+    lev_on: str = ""                                      # risk-on: 3x long ETF (pl. SOXL, UPRO)
+    lev_off: str = ""                                     # risk-off: kötvény-ETF (pl. TLT)
+    lev_signal: str = "SPY"                               # risk-on, ha MINDEGYIK SMA50-e az SMA200 fölött (heti)
+    lev_underlying: str = "SPY"                           # a volatilitás-fék alapja
+    lev_vol_brake: float = 0.0                            # 20 napos vol > k × a 3 éves mediánja -> risk-off (0 = nincs)
+    lev_rebal_band: float = 0.10                          # a rész ennyi ponttal térhet el a céltól (a hónap elején 0.03)
+    paper_only: bool = False                              # True: éles számlán (7496/4001) nem vásárol
 
 
 CFG = Config()
@@ -285,8 +300,35 @@ RISK_PROFILES: Dict[str, Dict[str, Any]] = {
         "corr_max": 0.90, "earnings_block_days": 0,
         "max_daily_loss_pct": 0.10, "max_weekly_loss_pct": 0.20, "max_drawdown_pct": 0.45,
     },
+    # v5.3 - nagy kockázatú kísérleti profilok (csak PAPER számlán). Két rész: (1) tőkeáttételes rezsim-ETF: risk-on idején
+    # 3x long ETF, egyébként kötvény-ETF; a jel heti (a hét utolsó kereskedési napjának záróárán), stop: a profil 45%-os
+    # vészstopja; (2) a maradék a 'lendulet' szabályaival (3 papír, nyers 12-1 momentum, félméret-mód, havi forduló).
+    # Időpont-helyes S&P 500 + szintetikus 3x ETF, 1997-2026 (kutatas/HIGH_RISK.md): agressziv_alpha évi ~27%, max.
+    # visszaesés ~-60%; tokeattetes_mag évi ~22%, max. visszaesés ~-42% (a 'lendulet' ugyanitt ~21% / -66%).
+    "agressziv_alpha": {                                  # a számla fele 3x félvezető-ETF (SOXL) / TLT, a fele 3 papír
+        "signal": "mom", "regime_filter": True, "regime_half": True, "trend_filter": False, "abs_mom_filter": True,
+        "require_gate": False, "mc_filter": False, "kelly_cap": False, "kelly_fraction": 1.0,
+        "stop_mode": "pct", "stop_pct": 0.45, "rotation_days": 7,
+        "top_n": 3, "max_positions": 5, "max_position_pct": 0.50, "max_total_exposure_pct": 1.00,
+        "risk_per_trade_pct": 0.25, "max_new_per_day": 4, "max_trades_per_day": 8, "max_per_sector": 2,
+        "corr_max": 0.90, "earnings_block_days": 0,
+        "max_daily_loss_pct": 0.25, "max_weekly_loss_pct": 0.40, "max_drawdown_pct": 0.70,
+        "lev_frac": 0.50, "lev_on": "SOXL", "lev_off": "TLT", "lev_signal": "SPY,SOXX", "lev_underlying": "SOXX",
+        "lev_vol_brake": 0.0, "paper_only": True,
+    },
+    "tokeattetes_mag": {                                  # a számla 70%-a 3x S&P 500 ETF (UPRO) / TLT volatilitás-fékkel, 30% 3 papír
+        "signal": "mom", "regime_filter": True, "regime_half": True, "trend_filter": False, "abs_mom_filter": True,
+        "require_gate": False, "mc_filter": False, "kelly_cap": False, "kelly_fraction": 1.0,
+        "stop_mode": "pct", "stop_pct": 0.45, "rotation_days": 7,
+        "top_n": 3, "max_positions": 5, "max_position_pct": 0.70, "max_total_exposure_pct": 1.00,
+        "risk_per_trade_pct": 0.33, "max_new_per_day": 4, "max_trades_per_day": 8, "max_per_sector": 2,
+        "corr_max": 0.90, "earnings_block_days": 0,
+        "max_daily_loss_pct": 0.18, "max_weekly_loss_pct": 0.30, "max_drawdown_pct": 0.55,
+        "lev_frac": 0.70, "lev_on": "UPRO", "lev_off": "TLT", "lev_signal": "SPY", "lev_underlying": "SPY",
+        "lev_vol_brake": 2.0, "paper_only": True,
+    },
 }
-PROFILE_NAMES = ("konzervativ", "agressziv", "momentum", "mag", "lendulet")
+PROFILE_NAMES = ("konzervativ", "agressziv", "momentum", "mag", "lendulet", "agressziv_alpha", "tokeattetes_mag")
 PROFILE_BLURB = {
     "konzervativ": "alap, kis kockázat: max. 25% kitettség, 2×ATR stop, rezsimszűrő és backtest-kapu",
     "agressziv": "3 papír, papíronként a számla akár 50%-a, 3×ATR stop, opció is",
@@ -294,6 +336,10 @@ PROFILE_BLURB = {
     "mag": "a számla fele ETF-mag (kézzel), a fele 5 momentum-papír, SMA200 alatt fél pozícióméret",
     "lendulet": "3 momentum-papír, papíronként a számla harmada, 45%-os vészstop, havi forduló, SMA200 alatt fél "
                 "pozícióméret; a legnagyobb hozam és a legnagyobb visszaesés",
+    "agressziv_alpha": "KÍSÉRLETI, csak paper: a számla fele 3x félvezető-ETF (SOXL; risk-off: TLT) heti SPY+SOXX "
+                       "trendjellel, a fele 3 momentum-papír; a teszten évi ~27%, max. visszaesés ~-60%",
+    "tokeattetes_mag": "KÍSÉRLETI, csak paper: a számla 70%-a 3x S&P 500 ETF (UPRO; risk-off: TLT) heti trendjellel és "
+                       "volatilitás-fékkel, 30% 3 momentum-papír; a teszten évi ~22%, max. visszaesés ~-42%",
 }
 
 
@@ -309,6 +355,12 @@ def _norm_profile(name: str) -> Optional[str]:
         return "mag"
     if s in ("lendulet", "lenduletes", "momentum3", "lendulet3"):
         return "lendulet"
+    if s in ("agressziv_alpha", "agressziv-alpha", "agresszivalpha", "alpha", "high-alpha", "high_alpha", "highalpha",
+             "agressziv alpha", "aggressive_alpha"):
+        return "agressziv_alpha"
+    if s in ("tokeattetes_mag", "tokeattetes-mag", "tokeattetesmag", "tokeattetes", "tokeattetes mag", "leveraged",
+             "leverage", "tokeattetel"):
+        return "tokeattetes_mag"
     return None
 
 
@@ -351,7 +403,30 @@ def strategy_text(c: Optional["Config"] = None) -> str:
             f"abszolút momentum {onoff(c.abs_mom_filter)}, Monte Carlo-szűrő {onoff(c.mc_filter)}, "
             f"backtest-kapu {onoff(c.require_gate)}; stop: {stop_text(c)}"
             + (f"; havi forduló: a hónap első {c.rotation_days} napján top-{c.top_n}" if c.rotation_days > 0 else "")
-            + (f"; ETF-mag: a számla {c.core_frac * 100:.0f}%-a" if c.core_frac > 0 else ""))
+            + (f"; ETF-mag: a számla {c.core_frac * 100:.0f}%-a" if c.core_frac > 0 else "")
+            + (f"; tőkeáttételes rész: a számla {c.lev_frac * 100:.0f}%-a {c.lev_on} (risk-on: {c.lev_signal} SMA50 > "
+               f"SMA200, heti)" + (f", vol-fék {c.lev_vol_brake:g}× medián" if c.lev_vol_brake > 0 else "")
+               + f", egyébként {c.lev_off}; a részvényrész a számla {(1 - c.lev_frac) * 100:.0f}%-a" if c.lev_frac > 0 else ""))
+
+
+def lev_symbol_set(c: Optional["Config"] = None) -> set:
+    """A tőkeáttételes rész ETF-jei (üres, ha a profilban nincs ilyen rész)."""
+    c = c or CFG
+    if c.lev_frac <= 0:
+        return set()
+    return {x for x in (c.lev_on.strip().upper(), c.lev_off.strip().upper()) if x}
+
+
+def stock_sleeve_cfg(c: Optional["Config"] = None) -> "Config":
+    """A részvényrész méretezése tőkeáttételes profilban: a top-N papír együtt a számla (1 - lev_frac) részét kapja,
+    mintha egy kisebb számlán futna a 'lendulet' (papíronként (1 - lev_frac) / N). Más profilban változatlan."""
+    c = c or CFG
+    if c.lev_frac <= 0:
+        return c
+    part = (1.0 - c.lev_frac) * c.max_total_exposure_pct
+    per = part / max(1, c.top_n)
+    return dataclasses.replace(c, max_total_exposure_pct=part, max_position_pct=per + 0.002, max_positions=c.top_n,
+                               risk_per_trade_pct=min(c.risk_per_trade_pct, c.stop_pct * per * 1.1 + 0.002))
 
 
 def half_cfg(c: Optional["Config"] = None) -> "Config":
@@ -385,6 +460,15 @@ def profile_summary(c: Optional["Config"] = None) -> str:
         f"- opciók: {opt}",
         f"- gyorsjelentés: {earn}",
         f"- költségszámítás: IBKR Pro {c.pricing} díjszabás"]
+    if c.lev_frac > 0:
+        lines.append(f"- tőkeáttételes rész: a számla {c.lev_frac * 100:.0f}%-a. Risk-on (a hét utolsó záróárán "
+                     f"{' és '.join(x.strip() for x in c.lev_signal.split(','))} SMA50-e az SMA200 fölött"
+                     + (f", és a {c.lev_underlying} 20 napos volatilitása legfeljebb a 3 éves mediánja {c.lev_vol_brake:g}-szerese"
+                        if c.lev_vol_brake > 0 else "")
+                     + f"): {c.lev_on} (3x tőkeáttételes ETF); risk-off: {c.lev_off}. A napi rutin javasolja a váltást és a "
+                       "visszaigazítást; a részvényrész a maradékon a 'lendulet' szabályaival fut")
+    if c.paper_only:
+        lines.append("- KÍSÉRLETI PROFIL: éles számlán (7496 / 4001) nem enged vételt, csak paper számlán")
     if c.core_frac > 0:
         lines.append(f"- ETF-mag: a számla {c.core_frac * 100:.0f}%-át egy S&P 500 UCITS ETF-ben tartsd (pl. CSPX vagy VUAA), "
                      "ezt kézzel vedd meg a TWS-ben; a szerver a maradékon kereskedik, és az ETF-hez nem kér védő stopot")
@@ -869,9 +953,19 @@ def apply_profile(name: str) -> str:
 def _startup_profile() -> str:
     """A felhasználó utolsó (jelszóval megerősített) választása, ennek híján az IBKR_RISK_PROFILE."""
     d = _read_json(PROFILE_FILE, {})
-    if isinstance(d, dict) and _norm_profile(d.get("profile", "")):
-        return _norm_profile(d["profile"])
-    return _norm_profile(_BASE_CFG.risk_profile) or "konzervativ"
+    for cand in ((d.get("profile", "") if isinstance(d, dict) else ""), _BASE_CFG.risk_profile):
+        name = _norm_profile(cand)
+        if name and not _paper_only_blocked(name, _BASE_CFG.port):
+            return name
+    return "konzervativ"
+
+
+def _paper_only_blocked(name: str, port: int) -> bool:
+    """v5.3: a kísérleti (csak paper) profil éles porton nem aktiválható, a profilfájlból sem."""
+    if RISK_PROFILES.get(name, {}).get("paper_only") and port in LIVE_PORTS:
+        log.warning("a(z) '%s' kísérleti profil csak paper számlán használható (port %s) - nem töltöm be", name, port)
+        return True
+    return False
 
 
 def _fnum(x, default=None):
@@ -1023,7 +1117,7 @@ def _sync_profile_from_file() -> None:
     _PROFILE_MTIME[0] = m
     d = _read_json(PROFILE_FILE, {})
     name = _norm_profile(d.get("profile", "")) if isinstance(d, dict) else None
-    if name and name != CFG.risk_profile:
+    if name and name != CFG.risk_profile and not _paper_only_blocked(name, CFG.port):
         apply_profile(name)
         log.info("kockázati profil átvéve a profilfájlból: %s", name)
 
@@ -1831,6 +1925,74 @@ def market_regime(data: Dict[str, pd.DataFrame]) -> dict:
                     + ("kockázatvállalós (long engedett)" if ok else "védekező (nincs új vétel)")}
 
 
+def _week_end_mask(idx: pd.DatetimeIndex) -> np.ndarray:
+    """A hét utolsó kereskedési napja: a következő nap már másik hétre esik; a legutolsó napnál a péntek."""
+    if not len(idx):
+        return np.zeros(0, bool)
+    wk = idx.to_period("W")
+    out = np.r_[np.asarray(wk[1:] != wk[:-1]), False]
+    d = idx[-1].date()
+    rest = [d + dt.timedelta(days=k) for k in range(1, 5 - d.weekday())] if d.weekday() < 4 else []
+    out[-1] = d.weekday() >= 4 or all(x in NYSE_HOLIDAYS for x in rest)   # pl. nagypéntek előtti csütörtök
+    return out
+
+
+def lev_state_series(data: Dict[str, pd.DataFrame], c: Optional["Config"] = None) -> Optional[pd.Series]:
+    """A tőkeáttételes rész napi célállapota (True = risk-on ETF, False = risk-off ETF) a záróárakból, csak a t. napig
+    ismert adattal: a trend a legutóbbi heti ellenőrzéskor (a hét utolsó kereskedési napján) az összes jelpapír
+    SMA50 > SMA200 feltétele; a volatilitás-fék naponta él (20 napos vol > k × a 756 napos mediánja -> risk-off).
+    None, ha nincs elég adat."""
+    c = c or CFG
+    sig = [x.strip().upper() for x in (c.lev_signal or "").split(",") if x.strip()]
+    if not sig or any(x not in data or len(data[x]) < 210 for x in sig):
+        return None
+    closes = pd.DataFrame({x: data[x]["close"] for x in sig}).sort_index().ffill(limit=3).dropna()
+    if len(closes) < 210:
+        return None
+    up = pd.Series(True, index=closes.index)
+    for x in sig:
+        s50, s200 = closes[x].rolling(50).mean(), closes[x].rolling(200).mean()
+        up &= (s50 > s200) & s200.notna()
+    we = _week_end_mask(closes.index)
+    trend = up.where(we).ffill().fillna(False).astype(bool)        # az utolsó heti ellenőrzés állapota
+    if c.lev_vol_brake > 0:
+        u = c.lev_underlying.strip().upper()
+        if u not in data:
+            return None
+        lr = np.log(data[u]["close"]).diff()
+        v20 = lr.rolling(20, min_periods=20).std() * math.sqrt(252)
+        med = v20.rolling(756, min_periods=180).median()
+        brake = (v20 > c.lev_vol_brake * med).reindex(closes.index).fillna(False).astype(bool)
+        trend = trend & ~brake
+    return trend
+
+
+def lev_status(data: Dict[str, pd.DataFrame], c: Optional["Config"] = None) -> dict:
+    """A tőkeáttételes rész mai célja a legutolsó lezárt nap alapján, szöveges indoklással."""
+    c = c or CFG
+    st = lev_state_series(data, c)
+    if st is None or not len(st):
+        return {"known": False, "on": False, "target": None,
+                "text": f"a jelhez kevés adat ({c.lev_signal}) - óvatosságból nincs új tőkeáttételes vétel"}
+    on = bool(st.iloc[-1])
+    sig = [x.strip().upper() for x in c.lev_signal.split(",") if x.strip()]
+    parts = []
+    for x in sig:
+        cl = data[x]["close"]
+        parts.append(f"{x} SMA50 {cl.tail(50).mean():.2f} {'>' if cl.tail(50).mean() > cl.tail(200).mean() else '<='} "
+                     f"SMA200 {cl.tail(200).mean():.2f}")
+    txt = (f"{'RISK-ON' if on else 'RISK-OFF'} ({st.index[-1].date()}): " + "; ".join(parts)
+           + " (a trend a hét utolsó záróárán dől el)")
+    if c.lev_vol_brake > 0 and c.lev_underlying in data:
+        lr = np.log(data[c.lev_underlying]["close"]).diff()
+        v20 = lr.rolling(20, min_periods=20).std() * math.sqrt(252)
+        med = v20.rolling(756, min_periods=180).median()
+        if np.isfinite(v20.iloc[-1]) and np.isfinite(med.iloc[-1]):
+            txt += (f"; vol-fék: {c.lev_underlying} 20 napos vol {v20.iloc[-1] * 100:.0f}% vs. "
+                    f"{c.lev_vol_brake:g}× medián {c.lev_vol_brake * med.iloc[-1] * 100:.0f}%")
+    return {"known": True, "on": on, "target": c.lev_on if on else c.lev_off, "text": txt}
+
+
 def max_correlation(sym: str, others: List[str], data: Dict[str, pd.DataFrame], window: int = 126
                     ) -> Tuple[Optional[float], Optional[str]]:
     """A jelölt legnagyobb korrelációja (napi log-hozam, ~6 hónap) a meglévő / tervezett pozíciókkal."""
@@ -2573,6 +2735,11 @@ def _basic_checks(ctx: dict, sym: str, r: List[str]) -> None:
         r.append(f"érvénytelen szimbólum: {sym!r}")
     if not ctx.get("paper_ok"):
         r.append("nem paper számla, és az éles kereskedés nincs engedélyezve (IBKR_ALLOW_LIVE=YES)")
+    if CFG.paper_only:                               # v5.3: a kísérleti profilok élesben semmit nem vesznek
+        ids = [acct["account"]] if acct.get("account") else list(acct.get("account_ids") or [])
+        if is_live() or not ids or not all(str(a).upper().startswith("DU") for a in ids):
+            r.append(f"a(z) '{CFG.risk_profile}' kísérleti profil csak PAPER számlán (DU... azonosító, paper port) "
+                     f"vásárolhat (port {CFG.port}, számla {', '.join(map(str, ids)) or 'ismeretlen'})")
     if acct.get("account_problem"):
         r.append(acct["account_problem"])
 
@@ -3153,6 +3320,36 @@ def _live_period(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], closes:
             "fees": float(sum(p["fees"] for p in positions)), "exposure": exposure / eq if eq else 0.0}
 
 
+def lev_sleeve_returns(data: Dict[str, pd.DataFrame], c: "Config", idx: pd.DatetimeIndex, lag: int = 1,
+                       start: int = 0) -> Optional[np.ndarray]:
+    """A tőkeáttételes rész napi hozama az idx napjain: a t. záróáron eldöntött ETF-et a (t+lag). záróáron veszi meg, és
+    onnan tartja; váltáskor oldalanként 5 bp költséggel. A vészstopot nem szimulálja (a kutatásban a 45%-os stop alig
+    változtatott). None, ha valamelyik szükséges sor az idx[start] napja után kezdődik (rövid előzmény)."""
+    st = lev_state_series(data, c)
+    on_s, off_s = c.lev_on.strip().upper(), c.lev_off.strip().upper()
+    if st is None or on_s not in data or off_s not in data:
+        return None
+    need = [on_s, off_s] + [x.strip().upper() for x in c.lev_signal.split(",") if x.strip()]
+    if c.lev_vol_brake > 0:
+        need.append(c.lev_underlying.strip().upper())
+    t_need = idx[max(0, start - 1)]
+    if any(x not in data or data[x]["close"].first_valid_index() is None or data[x]["close"].first_valid_index() > t_need
+           for x in need) or st.first_valid_index() > t_need:
+        return None
+    st = st.reindex(idx).ffill().fillna(False).astype(bool).to_numpy()
+    r_on = data[on_s]["close"].reindex(idx).ffill().pct_change().fillna(0.0).to_numpy()
+    r_off = data[off_s]["close"].reindex(idx).ffill().pct_change().fillna(0.0).to_numpy()
+    out = np.zeros(len(idx))
+    for t in range(1, len(idx)):
+        k = t - 1 - lag                              # ennyi nappal korábbi döntés szerinti ETF-et tartja a t. napon
+        if k < 0:
+            continue
+        out[t] = r_on[t] if st[k] else r_off[t]
+        if k >= 1 and st[k] != st[k - 1]:
+            out[t] -= 2 * 5e-4
+    return out
+
+
 def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], months: int = 1,
                     equity_usd: float = 100_000.0, lag: Optional[int] = None, context: bool = True,
                     _gate_cache: Optional[dict] = None, cfg: Optional[Config] = None) -> dict:
@@ -3167,11 +3364,12 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
     months = int(max(1, min(int(months), 46)))
     reb = cf.rebalance_days
     gate_cache = {} if _gate_cache is None else _gate_cache
-    syms = [s for s in data if s in sectors and s != BENCH]
+    syms = [s for s in data if s in sectors and s != BENCH and s not in lev_symbol_set(cf)]
     if len(syms) < 12:
         return {"ok": False, "reason": f"kevés szimbólum ({len(syms)} < 12)"}
     if BENCH not in data:
         return {"ok": False, "reason": "nincs SPY-adat a piaci rezsimhez"}
+    cfs = stock_sleeve_cfg(cf)                       # tőkeáttételes profilban a részvényrész a maradékon fut
     closes = pd.DataFrame({s: data[s]["close"] for s in syms}).sort_index().ffill(limit=3)
     idx = closes.index
     opens = pd.DataFrame({s: data[s]["open"] for s in syms}).reindex(idx)
@@ -3179,6 +3377,12 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
     vols = pd.DataFrame({s: data[s]["volume"] for s in syms}).reindex(idx)
     T = len(idx) - 1
     first_sig = T - lag - reb * months
+    lev_r = None
+    if cf.lev_frac > 0:
+        lev_r = lev_sleeve_returns(data, cf, idx, lag=lag, start=max(0, first_sig))
+        if lev_r is None:
+            return {"ok": False, "reason": f"nincs elég adat a tőkeáttételes részhez ({cf.lev_on}, {cf.lev_off}, "
+                                           f"{cf.lev_signal}) ehhez az ablakhoz"}
     if first_sig < 253:
         return {"ok": False, "reason": f"kevés történeti adat ({len(idx)} nap) egy {months} hónapos ablakhoz"}
     lr = np.log(closes).diff()
@@ -3230,15 +3434,20 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
         if half_mode:
             # mint élesben: védekező rezsimben csak az ÚJ pozíció fél méretű, a megtartott papír a korábbi méretén marad;
             # jó rezsimben minden pozíció teljes méretű (élesben a napi rutin ilyenkor javasolja a feltöltést)
-            live = _live_period(data, sectors, closes, opens, lows, i, a, b, ranked, gate_ok, eq, cfg=cf,
+            live = _live_period(data, sectors, closes, opens, lows, i, a, b, ranked, gate_ok, eq, cfg=cfs,
                                 carry=None if regime[i] else carry, new_scale=1.0 if regime[i] else 0.5)
             carry = {q["symbol"]: q["scale"] for q in live["positions"] if not q["stopped"]}
         else:
-            live = _live_period(data, sectors, closes, opens, lows, i, a, b, ranked if regime[i] else [], gate_ok, eq, cfg=cf)
+            live = _live_period(data, sectors, closes, opens, lows, i, a, b, ranked if regime[i] else [], gate_ok, eq, cfg=cfs)
         if cf.core_frac > 0:                           # ETF-mag (a SPY-jal közelítve), egyszeri vétel, költség nélkül
             core_r = float(spy.iloc[b] / spy.iloc[a] - 1)
             live["ret"] += cf.core_frac * core_r
             live["core_ret"] = core_r
+        if lev_r is not None:                          # tőkeáttételes rész: periódusonként a cél arányra igazítva
+            live["stock_ret"] = live["ret"]
+            lev_ret = float(np.prod(1 + lev_r[a + 1:b + 1]) - 1)
+            live["ret"] += cf.lev_frac * lev_ret
+            live["lev_ret"] = lev_ret
         eq *= 1 + live["ret"]
         periods.append({"signal_date": str(idx[i].date()), "entry_date": str(idx[a].date()), "exit_date": str(idx[b].date()),
                         "regime_ok": bool(regime[i]), "half": half_mode, "gate": gate_note, "picks": picks,
@@ -3248,7 +3457,9 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
     path = np.cumprod(1 + np.asarray(sig_days)) if sig_days else np.ones(1)
     out = {"ok": True, "months": months, "lag": lag, "equity": float(equity_usd), "days": T - a0,
            "profile": cf.risk_profile, "top_n": top, "fees": float(sum(p["live"]["fees"] for p in periods)),
-           "settings": strategy_text(cf), "core_frac": cf.core_frac,
+           "settings": strategy_text(cf), "core_frac": cf.core_frac, "lev_frac": cf.lev_frac,
+           "lev_total": float(np.prod(1 + lev_r[a0 + 1:T + 1]) - 1) if lev_r is not None else None,
+           "lev_syms": f"{cf.lev_on} / {cf.lev_off}" if cf.lev_frac > 0 else "",
            "signal_date": str(idx[first_sig].date()), "start": str(idx[a0].date()), "end": str(idx[T].date()),
            "sig_total": float(path[-1] - 1), "sig_maxdd": float((path / np.maximum.accumulate(path) - 1).min()),
            "live_total": eq / float(equity_usd) - 1, "live_pnl": eq - float(equity_usd),
@@ -3292,10 +3503,13 @@ def _backtest_text(r: dict, src_note: str, eq_src: str) -> str:
                 f"{q['symbol']} {q['shares']} db ({q['weight'] * 100:.1f}%{', fél méret' if q.get('scale', 1.0) < 1.0 else ''}) "
                 f"{q['ret'] * 100:+.1f}%"
                 + (f" STOP {q['exit_day']}" if q["stopped"] else "") for q in lv["positions"])
-                + f" -> {lv['ret'] * 100:+.2f}% a számlára")
+                + f" -> {lv.get('stock_ret', lv['ret']) * 100:+.2f}% a számlára")
         elif p["regime_ok"]:
             L.append("  szerver: nem vásárolt volna (" + ("a backtest-kapu nem engedte" if p["gate"].startswith("NEM")
                                                          else "a limitek / a méretezés miatt") + ")")
+        if lv.get("lev_ret") is not None:
+            L.append(f"  tőkeáttételes rész ({r['lev_syms']}): {lv['lev_ret'] * 100:+.1f}% -> "
+                     f"{lv['lev_ret'] * r['lev_frac'] * 100:+.2f}% a számlára; a periódus összesen {lv['ret'] * 100:+.2f}%")
         if lv["skipped"]:
             L.append("  kimaradt: " + ", ".join(f"{s} ({w})" for s, w in lv["skipped"][:6]))
     if r["context"]:
@@ -3315,6 +3529,10 @@ def _backtest_text(r: dict, src_note: str, eq_src: str) -> str:
           "oszolhatnak), valamint a tényleges kitöltési árak eltérése."]
     if r.get("core_frac"):
         L.append(f"- Az ETF-mag ({r['core_frac'] * 100:.0f}%) hozamát a SPY közelíti; egy UCITS S&P 500 ETF ettől kissé eltérhet.")
+    if r.get("lev_frac"):
+        L.append(f"- A tőkeáttételes rész ({r['lev_frac'] * 100:.0f}%, {r['lev_syms']}) a valódi ETF-árfolyamokból, heti jellel "
+                 f"számolva: {r['lev_total'] * 100:+.1f}% az egész időszakban (a 45%-os vészstop és a havi visszaigazítás "
+                 "közti eltérés nélkül). Az 1) pont csak a részvényjelet mutatja.")
     return "\n".join(L)
 
 # =====================================================================================
@@ -3915,8 +4133,8 @@ def topup_proposals(ctx: dict, data: Dict[str, pd.DataFrame], reg: dict, exits: 
     eqv = acct.get("equity_usd") or 0.0
     if eqv <= 0:
         return []
-    used = sum(float(p.get("value_hint") or 0.0) for p in proposals)
-    expo = ex["held_usd"] + ex["pending_usd"] + used
+    used = sum(float(p.get("value_hint") or 0.0) for p in proposals if p.get("kind") != "tőkeáttétel")
+    expo = ex["held_usd"] + ex["pending_usd"] + used - lev_sleeve_value(ctx)     # tőkeáttételes profilban csak a részvényrész
     avail = acct.get("avail_usd")
     avail = (avail - ex["pending_usd"] - used) if avail is not None else None
     exit_syms = {k for k, _ in exits}
@@ -3932,7 +4150,7 @@ def topup_proposals(ctx: dict, data: Dict[str, pd.DataFrame], reg: dict, exits: 
         px = float(df["close"].iloc[-1])
         a = atr(df)
         stop = default_stop(px, a)
-        tgt = size_position(eqv, px, stop, 1.0, expo - held * px, None)
+        tgt = size_position(eqv, px, stop, 1.0, expo - held * px, None, cfg=stock_sleeve_cfg())
         add = int(tgt["shares"]) - held
         if add <= 0:
             half_positions_update(remove=s)              # az árfolyam-emelkedéssel már elérte a teljes méretet
@@ -3950,6 +4168,85 @@ def topup_proposals(ctx: dict, data: Dict[str, pd.DataFrame], reg: dict, exits: 
                     "exp_net": 0.0, "p_win": 0.0, "p_stop": 0.0, "var5": 0.0, "z": 0.0, "mom": 0.0, "corr": [None, None],
                     "adv_usd": None, "earnings": None, "chart": None, "news": [], "size_scale": 1.0, "held_qty": held})
     return out
+
+
+def lev_sleeve_value(ctx: dict, c: Optional["Config"] = None) -> float:
+    """A tőkeáttételes rész ETF-jeinek piaci értéke + függő vételei (USD). Más profilban 0."""
+    ls = lev_symbol_set(c)
+    if not ls:
+        return 0.0
+    val = sum(abs(p.get("value_usd") or 0.0) for p in ctx["positions"].values()
+              if p["symbol"] in ls and p.get("sec", "STK") == "STK" and p["qty"] > 0)
+    pend = exposure_info(ctx)["pending_by_sym"]
+    return val + sum(pend.get(x, 0.0) for x in ls)
+
+
+def lev_sleeve_plan(ctx: dict, data: Dict[str, pd.DataFrame], status_: dict, proposals: List[dict]
+                    ) -> Tuple[List[dict], List[Tuple[str, str]]]:
+    """A tőkeáttételes rész napi terve: (vételi javaslatok, zárási / csökkentési javaslatok). A cél a számla lev_frac
+    része a mai célállapot ETF-jében (risk-on: lev_on, risk-off: lev_off), a másik ETF zárandó. Visszaigazítás, ha a
+    rész a céltól több mint lev_rebal_band ponttal (a hónap első napjain 3 ponttal) eltér."""
+    c = CFG
+    ls = lev_symbol_set(c)
+    if not ls or not status_.get("known"):
+        return [], []
+    target = status_["target"].strip().upper()
+    acct = ctx.get("acct") or {}
+    eqv = acct.get("equity_usd") or 0.0
+    if eqv <= 0:
+        return [], []
+    held: Dict[str, Tuple[int, float]] = {}
+    for p in ctx["positions"].values():
+        if p["symbol"] in ls and p.get("sec", "STK") == "STK" and p["qty"] > 0:
+            q, v = held.get(p["symbol"], (0, 0.0))
+            held[p["symbol"]] = (q + int(p["qty"]), v + abs(p.get("value_usd") or 0.0))
+    ex = exposure_info(ctx)
+    exits: List[Tuple[str, str]] = []
+    others = {str(v.get(k, "")).strip().upper() for v in RISK_PROFILES.values() for k in ("lev_on", "lev_off")} - ls - {""}
+    for p in ctx["positions"].values():             # egy korábbi tőkeáttételes profil ETF-je maradt a számlán
+        if p["symbol"] in others and p.get("sec", "STK") == "STK" and p["qty"] > 0 \
+                and all(k != p["symbol"] for k, _ in exits):
+            exits.append((p["symbol"], f"egy korábbi profil tőkeáttételes ETF-je; az aktív profil ({c.risk_profile}) "
+                                       f"nem használja - zárd"))
+    freed = 0.0
+    for sym, (q, v) in held.items():
+        if sym != target:
+            exits.append((sym, f"tőkeáttételes rész: {'RISK-ON' if status_['on'] else 'RISK-OFF'}, a cél most {target} "
+                               f"(előbb ezt zárd, utána vedd meg a(z) {target}-t)"))
+            freed += v
+    q_t, v_t = held.get(target, (0, 0.0))
+    cur = v_t + ex["pending_by_sym"].get(target, 0.0)
+    tgt_val = c.lev_frac * eqv
+    band = 0.03 if (c.rotation_days > 0 and ny_today().day <= c.rotation_days) else c.lev_rebal_band
+    items: List[dict] = []
+    if target not in data:
+        return items, exits
+    px = float(data[target]["close"].iloc[-1])
+    if cur > tgt_val + band * eqv and q_t > 0:
+        n = min(q_t, int((cur - tgt_val) // px))
+        if n > 0:
+            exits.append((target, f"visszaigazítás: a tőkeáttételes rész a számla {cur / eqv * 100:.0f}%-a (cél "
+                                  f"{c.lev_frac * 100:.0f}%) - CSAK RÉSZBEN: prepare_close_position(\"{target}\", {n})"))
+        return items, exits
+    if ctx.get("kill") or tgt_val - cur <= band * eqv:
+        return items, exits
+    avail = acct.get("avail_usd")
+    used = sum(float(p.get("value_hint") or 0.0) for p in proposals)
+    room = tgt_val - cur
+    if avail is not None:
+        room = min(room, max(0.0, avail - ex["pending_usd"] - used + freed - 2.0))
+    a = atr(data[target])
+    stop = default_stop(px, a)
+    add = min(int(room // px), int(c.max_order_value_usd // px))   # egy megbízás legfeljebb a megbízáslimit
+    if add <= 0:
+        return items, exits
+    items.append({"kind": "tőkeáttétel", "symbol": target, "sector": "ETF", "price": px, "atr": a, "stop": stop,
+                  "stop_dist": px - stop, "qty_hint": add, "value_hint": add * px, "risk_hint": add * (px - stop),
+                  "binding": f"tőkeáttételes rész: cél a számla {c.lev_frac * 100:.0f}%-a ({'risk-on' if status_['on'] else 'risk-off'})",
+                  "kelly_full": 1.0, "exp_net": 0.0, "p_win": 0.0, "p_stop": 0.0, "var5": 0.0, "z": 0.0, "mom": 0.0,
+                  "corr": [None, None], "adv_usd": dollar_vol20(data[target]), "earnings": None, "chart": None,
+                  "news": [], "size_scale": 1.0, "held_qty": q_t})
+    return items, exits
 
 
 TOKEN_KEEP_H = 72
@@ -4051,6 +4348,10 @@ def _seed(sym: str) -> int:
 def run_daily_routine(progress=lambda m: None) -> str:
     uni = universe()
     syms = [BENCH] + [s for s in uni if s != BENCH]          # a SPY kell a rezsimhez: elsőként töltjük le
+    levset = lev_symbol_set()
+    if levset:                                               # tőkeáttételes rész: a jelpapírok és az ETF-ek is kellenek
+        syms += [x for x in dict.fromkeys(sorted(levset) + [y.strip().upper() for y in CFG.lev_signal.split(",")]
+                                          + [CFG.lev_underlying.strip().upper()]) if x and x not in syms]
     progress("árfolyamok letöltése")
     data, src = load_prices(syms, use_ib=True, progress=progress)
     missing = [s for s in syms if s not in data]
@@ -4059,6 +4360,7 @@ def run_daily_routine(progress=lambda m: None) -> str:
         cnt[v] = cnt.get(v, 0) + 1
     progress("rezsim, rangsor, backtest")
     reg = market_regime(data)
+    lstat = lev_status(data) if levset else None
     rank = rank_universe({s: d for s, d in data.items() if s in uni}, uni)
     bt = backtest_momentum(data, uni)
     gate_ok = bool(bt.get("ok") and bt.get("passed"))
@@ -4095,9 +4397,12 @@ def run_daily_routine(progress=lambda m: None) -> str:
                     CFG.max_trades_per_day - int(st.get("trades", 0)))
         if CFG.core_frac > 0:                       # mag-profil: legfeljebb top_n momentum-papír az ETF-mag mellett
             slots = min(slots, CFG.top_n - len(names - core_symbol_set()))
+        if levset:                                  # tőkeáttételes profil: top_n papír az ETF-rész mellett
+            slots = min(slots, CFG.top_n - len(names - levset))
         if slots <= 0:
             blockers.append("nincs szabad hely (pozíciószám / napi új pozíció / napi tradeszám limit)")
-        exposure = ex["held_usd"] + ex["pending_usd"]
+        scfg = stock_sleeve_cfg()                   # tőkeáttételes profilban a részvényrész méretezése (máshol: CFG)
+        exposure = ex["held_usd"] + ex["pending_usd"] - lev_sleeve_value(ctx)
         avail = acct.get("avail_usd")
         avail = (avail - ex["pending_usd"]) if avail is not None else None
         chosen: List[str] = []
@@ -4112,7 +4417,7 @@ def run_daily_routine(progress=lambda m: None) -> str:
             if sum(1 for x in names | set(chosen) if sector_of(x) == sec) >= CFG.max_per_sector:
                 skipped.append((s, f"szektorlimit ({sec})"))
                 continue
-            corr, other = max_correlation(s, list(names) + chosen, data)
+            corr, other = max_correlation(s, list(names - levset) + chosen, data)
             if corr is not None and corr >= CFG.corr_max:
                 skipped.append((s, f"korreláció {corr:.2f} ({other})"))
                 continue
@@ -4123,14 +4428,14 @@ def run_daily_routine(progress=lambda m: None) -> str:
             df = data[s]
             a = atr(df)
             px = float(df["close"].iloc[-1])
-            tgt_val = min(CFG.max_position_pct, CFG.max_total_exposure_pct / max(1, CFG.top_n)) * (acct.get("equity_usd") or 0)
+            tgt_val = min(scfg.max_position_pct, scfg.max_total_exposure_pct / max(1, scfg.top_n)) * (acct.get("equity_usd") or 0)
             sh_est = max(1, int(tgt_val // px)) if tgt_val else None
             mc = monte_carlo(df["close"].values, a, seed=_seed(s), cost_rt=round_trip_cost_frac(px, sh_est))
             if CFG.mc_filter and mc["exp_net"] <= 0:        # Kelly-korlát nélkül is: negatív várható értékűt nem javasol
                 skipped.append((s, f"a MC szerint negatív a várható nettó hozam ({mc['exp_net'] * 100:+.2f}%)"))
                 continue
             sz = size_position(acct.get("equity_usd"), px, mc["stop"], mc["kelly_full"], exposure, avail,
-                               cfg=half_cfg() if half_now else None)
+                               cfg=half_cfg(scfg) if half_now else scfg)
             if sz["shares"] <= 0:
                 skipped.append((s, f"a méretezés 0 db-ot ad ({sz['binding']})"))
                 continue
@@ -4149,6 +4454,15 @@ def run_daily_routine(progress=lambda m: None) -> str:
             proposals += topup_proposals(ctx, data, reg, exits, proposals, gate_ok)
         except Exception:
             log.exception("feltöltési javaslat")
+    if ctx is not None and levset:                  # tőkeáttételes rész: váltás / visszaigazítás / vétel
+        try:
+            lev_items, lev_exits = lev_sleeve_plan(ctx, data, lstat or {}, proposals)
+            exits += lev_exits
+            for it in lev_items:
+                it["no"] = len(proposals) + 1
+                proposals.append(it)
+        except Exception:
+            log.exception("tőkeáttételes rész")
     payload = {"created": time.time(), "asof": _asof_key(), "items": proposals, "blockers": blockers}
     with state_tx():
         _write_json(PROPOSALS_FILE, payload)
@@ -4163,7 +4477,7 @@ def run_daily_routine(progress=lambda m: None) -> str:
     progress("PDF jelentés")
     pdf = None
     try:
-        pdf = _routine_pdf(reg, bt, rank, proposals, skipped, blockers, ctx, issues, cnt, missing, exits, opp)
+        pdf = _routine_pdf(reg, bt, rank, proposals, skipped, blockers, ctx, issues, cnt, missing, exits, opp, lstat)
     except Exception:
         log.exception("PDF hiba")
     # ---- összefoglaló szöveg
@@ -4176,6 +4490,11 @@ def run_daily_routine(progress=lambda m: None) -> str:
                              if half_now else reg["text"])
          + ("" if CFG.regime_filter else " (ebben a profilban nem tiltja a vételt)"),
          f"Stratégia: {strategy_text()}"]
+    if lstat is not None:
+        L.append(f"Tőkeáttételes rész ({CFG.lev_frac * 100:.0f}%): {lstat['text']}"
+                 + (f" -> cél: {lstat['target']}" if lstat.get("known") else ""))
+    if CFG.paper_only:
+        L.append("KÍSÉRLETI PROFIL: csak PAPER számlán enged vételt" + (" - EZ ÉLES PORT, a vételek tiltva!" if is_live() else ""))
     if CFG.rotation_days > 0:
         lim, strict = exit_rank_limit()
         L.append("Havi forduló: " + (f"MA ÉRVÉNYES - a rangsor első {lim} helyéről kieső papírokra is zárást javaslok"
@@ -4199,12 +4518,18 @@ def run_daily_routine(progress=lambda m: None) -> str:
         L.append("VÉDELMI PROBLÉMÁK: " + " | ".join(issues))
     if exits:
         L.append("ZÁRÁSI JAVASLATOK (a stratégia szabálya szerint; nem automatikus):")
-        L += [f"- {k}: {why} -> prepare_close_position(\"{k}\")" for k, why in exits]
+        L += [f"- {k}: {why}" + ("" if "prepare_close_position(" in why else f" -> prepare_close_position(\"{k}\")")
+              for k, why in exits]
     if blockers:
         L.append(("Új pozícióra nincs javaslat: " if proposals else "Nincs vételi javaslat: ") + "; ".join(blockers))
     if proposals:
         L.append("JAVASLATOK (ez még NEM vásárlás):")
         for p in proposals:
+            if p.get("kind") == "tőkeáttétel":
+                L.append(f"{p['no']}. {p['symbol']} TŐKEÁTTÉTELES RÉSZ: ~{p['qty_hint']} db @ ~{p['price']:.2f} (tegnapi záró), "
+                         f"~{_f(p['value_hint'], 0)} USD | stop ~{p['stop']:.2f} ({stop_text()}) | {p['binding']}"
+                         + (f" | már tartott: {p['held_qty']} db" if p.get("held_qty") else ""))
+                continue
             if p.get("kind") == "feltöltés":
                 L.append(f"{p['no']}. {p['symbol']} FELTÖLTÉS ({p['sector']}): +{p['qty_hint']} db @ ~{p['price']:.2f} (tegnapi "
                          f"záró) -> {p['held_qty'] + p['qty_hint']} db = teljes méret (a védekező rezsimben fél méretben vetted, "
@@ -4278,9 +4603,15 @@ def exit_suggestions(ctx: dict, rank: pd.DataFrame, reg: dict, uni: Dict[str, st
     return out
 
 
-def _routine_pdf(reg, bt, rank, proposals, skipped, blockers, ctx, issues, cnt, missing, exits=None, opp=None) -> str:
+def _routine_pdf(reg, bt, rank, proposals, skipped, blockers, ctx, issues, cnt, missing, exits=None, opp=None,
+                 lstat=None) -> str:
     B: List[tuple] = [("h", "Összefoglaló")]
     B.append(("p", f"Piaci rezsim: {reg['text']}"))
+    if lstat is not None:
+        B.append(("p", f"Tőkeáttételes rész ({CFG.lev_frac * 100:.0f}%, {CFG.lev_on} / {CFG.lev_off}): {lstat['text']}"))
+    if CFG.paper_only:
+        B.append(("p", "KÍSÉRLETI PROFIL - csak PAPER számlán. A 3x ETF egy rossz napon 20-35%-ot is eshet; a teszten a "
+                       "legnagyobb visszaesés -42...-60% volt."))
     B.append(("p", "Adatforrás: " + ", ".join(f"{k}: {v}" for k, v in cnt.items())
               + (f"; hiányzik: {', '.join(missing)}" if missing else "")))
     for b in blockers:
@@ -4318,8 +4649,8 @@ def _routine_pdf(reg, bt, rank, proposals, skipped, blockers, ctx, issues, cnt, 
     if proposals:
         rows = [["#", "Papír", "db", "Ár", "Stop", "Kockázat", "MC várható", "Stop esély", "Korlát"]]
         for p in proposals:
-            tu = p.get("kind") == "feltöltés"
-            rows.append([p["no"], p["symbol"] + (" (feltöltés)" if tu else ""), p["qty_hint"], f"{p['price']:.2f}", f"{p['stop']:.2f}",
+            tu = p.get("kind") in ("feltöltés", "tőkeáttétel")
+            rows.append([p["no"], p["symbol"] + (f" ({p['kind']})" if tu else ""), p["qty_hint"], f"{p['price']:.2f}", f"{p['stop']:.2f}",
                          f"{_f(p['risk_hint'], 0)} USD", "-" if tu else f"{p['exp_net'] * 100:+.2f}%",
                          "-" if tu else f"{p['p_stop'] * 100:.0f}%", p["binding"]])
         B.append(("table", rows))
@@ -4710,20 +5041,40 @@ def prepare_proposal_order(proposal_no: int) -> str:
     acct = ctx["acct"]
     avail = acct.get("avail_usd")
     topup = item.get("kind") == "feltöltés"
+    levbuy = item.get("kind") == "tőkeáttétel"
+    lev_val = lev_sleeve_value(ctx)                  # tőkeáttételes profilban a részvényrész ettől függetlenül méreteződik
     if topup:                                        # fél méretben vett pozíció feltöltése teljes méretre, élő árral
         held = int(sum(p["qty"] for p in ctx["positions"].values()
                        if p["symbol"] == sym and p.get("sec", "STK") == "STK" and p["qty"] > 0))
         if held <= 0:
             return f"{sym}: már nincs ilyen pozíció, nincs mit feltölteni."
-        tgt = size_position(acct.get("equity_usd"), limit, stop, 1.0, ex["held_usd"] + ex["pending_usd"] - held * limit, None)
+        tgt = size_position(acct.get("equity_usd"), limit, stop, 1.0,
+                            ex["held_usd"] + ex["pending_usd"] - lev_val - held * limit, None, cfg=stock_sleeve_cfg())
         add = int(tgt["shares"]) - held
         if avail is not None:
             add = min(add, int(max(0.0, avail - ex["pending_usd"] - 2.0) // limit))
         sz = {"shares": max(add, 0), "binding": f"feltöltés {held} -> {held + max(add, 0)} db (teljes méret)"}
+    elif levbuy:                                     # tőkeáttételes rész: a cél a számla lev_frac része ebben az ETF-ben
+        if sym not in lev_symbol_set():
+            return f"{sym}: az aktív profilban ez nem a tőkeáttételes rész ETF-je. Futtasd újra a napi rutint."
+        held = int(sum(p["qty"] for p in ctx["positions"].values()
+                       if p["symbol"] == sym and p.get("sec", "STK") == "STK" and p["qty"] > 0))
+        held_val = held * limit + ex["pending_by_sym"].get(sym, 0.0)
+        lcfg = dataclasses.replace(CFG, max_position_pct=CFG.lev_frac, top_n=1, kelly_cap=False,
+                                   risk_per_trade_pct=1.0, max_order_value_usd=float("inf"))   # a teljes cél
+        tgt = size_position(acct.get("equity_usd"), limit, stop, 1.0, ex["held_usd"] + ex["pending_usd"] - held_val,
+                            None, cfg=lcfg)
+        add = min(int(tgt["shares"]) - int(held_val // limit), int(CFG.max_order_value_usd // limit))
+        if avail is not None:
+            add = min(add, int(max(0.0, avail - ex["pending_usd"] - 2.0) // limit))
+        sz = {"shares": max(add, 0), "binding": f"tőkeáttételes rész: {held} -> {held + max(add, 0)} db "
+                                                f"(cél a számla {CFG.lev_frac * 100:.0f}%-a; {tgt['binding']})"}
     else:
-        sz = size_position(acct.get("equity_usd"), limit, stop, float(item["kelly_full"]), ex["held_usd"] + ex["pending_usd"],
+        scfg = stock_sleeve_cfg()
+        sz = size_position(acct.get("equity_usd"), limit, stop, float(item["kelly_full"]),
+                           ex["held_usd"] + ex["pending_usd"] - lev_val,
                            (avail - ex["pending_usd"]) if avail is not None else None,
-                           cfg=half_cfg() if float(item.get("size_scale", 1.0)) < 1.0 else None)
+                           cfg=half_cfg(scfg) if float(item.get("size_scale", 1.0)) < 1.0 else scfg)
     if sz["shares"] <= 0:
         return f"{sym}: a méretezés most 0 db-ot ad ({sz['binding']}), nincs mit beküldeni."
     order = {"symbol": sym, "qty": int(sz["shares"]), "limit": limit, "stop": stop}
@@ -4731,11 +5082,14 @@ def prepare_proposal_order(proposal_no: int) -> str:
         order["topup"] = True
     elif float(item.get("size_scale", 1.0)) < 1.0:
         order["half"] = True                         # jó rezsimben a napi rutin ezt feltöltésre javasolja
-    checks = data_checks(sym, sorted(ex["held_syms"] | ex["pending_syms"]))
+    # a korreláció a rész saját papírjai között számít (mint a napi rutinban): a tőkeáttételes ETF-et nem vetjük össze
+    # a részvényekkel; más profilban a lista változatlan
+    peers = [] if levbuy else sorted((ex["held_syms"] | ex["pending_syms"]) - lev_symbol_set())
+    checks = data_checks(sym, peers)
     reasons, warns = risk_check_buy(order, ctx, checks)
     if reasons:
         return f"A kockázati kapu most nem engedné a(z) {sym} vételét:\n" + "\n".join(f"- {x}" for x in reasons)
-    extra = (f"Alap: {item['no']}. javaslat (" + ("feltöltés teljes méretre" if topup else
+    extra = (f"Alap: {item['no']}. javaslat (" + ("feltöltés teljes méretre" if topup else "tőkeáttételes rész" if levbuy else
                                                  f"MC várható nettó {item['exp_net'] * 100:+.2f}%, stop esélye {item['p_stop'] * 100:.0f}%")
              + f"); korlát: {sz['binding']}" + ("; FÉL MÉRET (védekező piaci rezsim)" if order.get("half") else "") + "\n")
     summary = f"BUY {order['qty']} {sym} @ {limit:.2f}, stop {stop:.2f}"
@@ -4816,11 +5170,16 @@ def set_risk_profile(profile: str, phrase: str) -> str:
     """Kockázati profil váltása: 'konzervativ' (alap), 'agressziv' (kis számlához, tudatosan magas kockázattal:
     max. 3 pozíció, egy részvény max. a számla 50%-a, opcióvásárlás engedélyezve), 'momentum' (5 papír, nyers 12-1
     momentum, egyenlő súly, 45%-os vészstop, SMA200 alatt fél pozícióméret), 'mag' (a számla fele kézzel vett S&P 500
-    UCITS ETF, a fele 5 momentum-papír) vagy 'lendulet' (3 momentum-papír; a legnagyobb hozam és visszaesés).
+    UCITS ETF, a fele 5 momentum-papír), 'lendulet' (3 momentum-papír; a legnagyobb hozam és visszaesés), vagy a
+    kísérleti, csak paper számlán használható 'agressziv_alpha' (a számla fele 3x félvezető-ETF / TLT rezsim szerint, a
+    fele 3 momentum-papír) és 'tokeattetes_mag' (70% 3x S&P 500 ETF / TLT volatilitás-fékkel, 30% 3 papír).
     A felhasználó által begépelt megerősítő jelszót kéri."""
     name = _norm_profile(profile)
     if not name:
         return f"Ismeretlen profil: {profile!r}. Választható: {', '.join(PROFILE_NAMES)}."
+    if RISK_PROFILES[name].get("paper_only") and is_live():
+        return (f"A(z) '{name}' kísérleti profil csak PAPER számlán használható (most éles port: {CFG.port}). "
+                "A profil nem változott.")
     if not _check_phrase(phrase):
         journal("BAD_PHRASE_PROFILE", profile=name)
         return "Hibás megerősítő jelszó - a profil nem változott. A jelszót a felhasználónak kell begépelnie."
@@ -4846,6 +5205,18 @@ def set_risk_profile(profile: str, phrase: str) -> str:
                     "a legnagyobb visszaesés kb. -50...-65% volt (2000-02), a legrosszabb hónap kb. -30%, és az eredmény "
                     "nagyrészt néhány papíron múlt. A -45%-os veszteségfék egy ilyen esésben bekapcsol. Először paper "
                     "számlán próbáld ki.",
+        "agressziv_alpha": "\nKÍSÉRLETI, CSAK PAPER: a számla fele 3x félvezető-ETF (SOXL). Ez egy rossz napon 20-35%-ot, "
+                           "egy rossz hónapban 50-70%-ot is eshet. Az 1997-2026-os teszten (szintetikus 3x ETF, időpont-"
+                           "helyes S&P 500) évi ~27%, a legnagyobb visszaesés ~-60% volt, de 2026 nélkül csak évi ~22%; a "
+                           "2000-02-es félvezető-összeomlást a teszt csak közelítőleg tartalmazza, a valódi kockázat nagyobb "
+                           "lehet. A -70%-os veszteségfék új vételt tilt. TEENDŐ: az IBKR_MAX_ORDER_VALUE_USD-t emeld a "
+                           "számla feléig, különben a 10 000 USD-s megbízáslimit korlátozza az ETF-vételt; EU-s számlán a "
+                           "SOXL / TLT (amerikai ETF) a PRIIPs-szabály miatt nem vehető.",
+        "tokeattetes_mag": "\nKÍSÉRLETI, CSAK PAPER: a számla 70%-a 3x S&P 500 ETF (UPRO). Ez egy rossz napon 10-15%-ot is "
+                           "eshet. A volatilitás-fék a teszten a válságok elején kiléptetett (Covid: -18%), de 2022-ben a "
+                           "kötvények is estek (-23%). 1997-2026: évi ~22%, a legnagyobb visszaesés ~-42%. A -55%-os "
+                           "veszteségfék új vételt tilt. TEENDŐ: az IBKR_MAX_ORDER_VALUE_USD-t emeld a számla 70%-áig; "
+                           "EU-s számlán az UPRO / TLT a PRIIPs-szabály miatt nem vehető.",
     }.get(name, "")
     return f"Aktív kockázati profil: {name} (előtte: {old})\n" + profile_summary() + warn
 
@@ -5009,7 +5380,7 @@ CLI_HELP = """  python ibkr_quant_server.py                       menü (termin�
   python ibkr_quant_server.py lehetosegek           kockázatos lehetőségek (csak ezek: lehetosegek NVDA,AMD)
   python ibkr_quant_server.py opcio NVDA            opció-ötlet (esésre: opcio NVDA put)
   python ibkr_quant_server.py profil                aktív profil (váltás: profil momentum / mag / lendulet /
-                                                    agressziv / konzervativ)
+                                                    agressziv / konzervativ / agressziv_alpha / tokeattetes_mag)
   python ibkr_quant_server.py jovahagy              előkészített megbízás jóváhagyása itt, a terminálban
   python ibkr_quant_server.py veszfek               kill switch be (kikapcsolás: veszfek ki)
   python ibkr_quant_server.py segitseg              ez a lista
@@ -5031,6 +5402,7 @@ Claude Desktopban elég ennyit mondani (vagy a + menüben az IBKR-parancsok köz
 - „Kapcsolj momentum profilra” / „mag profilra” / „lendület profilra” / „agresszívra” / „konzervatívra” - a jelszóval
   (momentum: 5 papír, a teljes számla; mag: a számla fele ETF, a fele 5 papír; lendület: 3 papír)
 - „Backtest 24 hónap, 5000 dollár, momentum” - bármelyik profillal
+- „Kapcsolj agressziv_alpha profilra” / „tokeattetes_mag profilra” - KÍSÉRLETI, csak paper számlán (3x ETF + 3 papír)
 - „Vészfék” - új vételek tiltása, függő vételek törlése
 
 Parancssorból, a fájl mappájában:
@@ -5287,7 +5659,11 @@ def run_backtest(months: int = 1, equity_usd: float = 0.0, profile: str = "") ->
         if eq <= 0:
             eq, eq_src = 100_000.0, "feltételezett, az IB most nem elérhető"
     uni = universe()
-    data, src = load_prices([BENCH] + [s for s in uni if s != BENCH])
+    extra = []
+    if cf.lev_frac > 0:
+        extra = [x for x in dict.fromkeys(sorted(lev_symbol_set(cf)) + [y.strip().upper() for y in cf.lev_signal.split(",")]
+                                          + [cf.lev_underlying.strip().upper()]) if x and x not in uni and x != BENCH]
+    data, src = load_prices([BENCH] + [s for s in uni if s != BENCH] + extra)
     cnt: Dict[str, int] = {}
     for v in src.values():
         cnt[v] = cnt.get(v, 0) + 1
