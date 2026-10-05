@@ -1,5 +1,5 @@
 """
-IBKR Quant MCP szerver  -  v5.1  (egyesített, javított változat, kockázati és momentum-profilokkal, egyszerű parancsokkal)
+IBKR Quant MCP szerver  -  v5.2  (egyesített, javított változat, kockázati és momentum-profilokkal, egyszerű parancsokkal)
 
 A v2.0 kockázati/kvant magja + a v2.1 eszközei egy fájlban, az átnézés során talált hibák javításával.
 Önállóan futó MCP szerver az Interactive Brokers (TWS / IB Gateway) mellé.
@@ -52,9 +52,16 @@ VÁLTOZÁSOK a v2.0 / v2.1-hez képest (röviden)
     tilt, a meglévőket nem zárja), és amikor a SPY ismét az átlaga fölé kerül, a napi rutin javasolja a fél méretben
     vett pozíciók feltöltését (state/half_positions.json). Új beállítások: IBKR_REGIME_HALF, IBKR_ROTATION_DAYS.
     A backtest legfeljebb 46 hónapra fut (eddig 24).
+  - v5.2: dinamikus univerzum. A fix 49 papíros lista helyett az aktuális S&P 500 (Wikipédia, tartalékként annak
+    GitHubon tárolt CSV-másolata), GICS-szektorokkal a szektorlimithez; naponta egyszer tölt le, a listát a
+    state/universe_cache.json-ba menti dátumbélyeggel, és aznap abból dolgozik. Ha a letöltés nem sikerül, a legutóbbi
+    (legfeljebb 30 napos) listát, ennek híján a régi 49 papíros FALLBACK_UNIVERSE-t használja; a napi rutin nem áll le.
+    Az S&P 500-ból kikerült, de még tartott papírra zárást javasol. A backtest-jegyzetekben és a PDF-ben kifejezett
+    figyelmeztetés: a backtest a mai komponenseken fut (túlélési torzítás). Új beállítás: IBKR_UNIVERSE_SOURCE.
 
 Függőségek:
-  pip install "mcp>=1.10" ib_async yfinance numpy pandas matplotlib reportlab tzdata
+  pip install "mcp>=1.10" ib_async yfinance numpy pandas matplotlib reportlab tzdata lxml
+  (lxml: a Wikipédia-táblázat olvasásához - nélküle a GitHub-másolatból tölt, az is a pandas-szal)
   (ib_insync is működik az ib_async helyett; a tzdata Windows alatt kell az amerikai időzónához,
    nélküle beépített tartalék-számítás működik)
 
@@ -63,7 +70,8 @@ Fontosabb környezeti változók (mind opcionális):
   IBKR_CLIENT_ID (fix, alap: 7311), IBKR_ACCOUNT (több számla esetén kötelező),
   IBKR_ALLOW_LIVE=YES (éles engedélyezés), IBKR_CONFIRM_PHRASE (a megerősítő jelszó),
   IBKR_MARKET_DATA_TYPE (1 = élő, 3 = késleltetett), IBKR_DATA_SOURCE (auto|ib|yahoo),
-  IBKR_OUT_DIR, IBKR_UNIVERSE=AAPL,MSFT,..., IBKR_RISK_PROFILE (konzervativ|agressziv|momentum|mag|lendulet - alapérték; menet közben a
+  IBKR_OUT_DIR, IBKR_UNIVERSE=AAPL,MSFT,... (kézi univerzum), IBKR_UNIVERSE_SOURCE (sp500 = dinamikus S&P 500, alap |
+  fix = a régi 49 papíros lista), IBKR_RISK_PROFILE (konzervativ|agressziv|momentum|mag|lendulet - alapérték; menet közben a
   set_risk_profile eszközzel, jelszóval váltható), IBKR_PRICING (fixed|tiered - a jutalékszámításhoz)
   -  a kockázati limitek: lásd a Config osztályt és a RISK_PROFILES táblát.
   v5.0: IBKR_SIGNAL (ram = volatilitással korrigált 12-1 momentum, mom = nyers 12-1 momentum),
@@ -77,6 +85,7 @@ import dataclasses
 import datetime as dt
 import functools
 import html
+import io
 import json
 import logging
 import math
@@ -87,6 +96,7 @@ import threading
 import time
 import traceback
 import unicodedata
+import urllib.request
 import uuid
 import zlib
 from collections import deque
@@ -108,9 +118,9 @@ try:                                              # mcp >= 2.0
 except ImportError:                               # mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer
 
-VERSION = "5.1"
+VERSION = "5.2"
 SERVER_INSTRUCTIONS = (
-    "IBKR kvant szerver v5.1. Vételi megbízás csak két lépésben adható: a prepare_order, prepare_proposal_order vagy "
+    "IBKR kvant szerver v5.2. Vételi megbízás csak két lépésben adható: a prepare_order, prepare_proposal_order vagy "
     "prepare_option_order ad egy tokent, majd a confirm_order(token, phrase) küldi be. A jelszót (phrase) mindig a "
     "felhasználónak kell begépelnie a chatbe; soha ne töltsd ki helyette, és ne találd ki. Ugyanez a jelszó kell a "
     "kockázati profil váltásához (set_risk_profile) is. Pozíció zárása: prepare_close_position, majd confirm_order. "
@@ -383,7 +393,8 @@ LIVE_PORTS = {7496, 4001}
 BENCH = "SPY"
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 
-DEFAULT_UNIVERSE: Dict[str, str] = {
+# Tartalék univerzum: ha az S&P 500 lista nem tölthető le, és nincs használható gyorsítótár sem.
+FALLBACK_UNIVERSE: Dict[str, str] = {
     "AAPL": "Tech", "MSFT": "Tech", "NVDA": "Tech", "AVGO": "Tech", "ORCL": "Tech", "CRM": "Tech",
     "ADBE": "Tech", "AMD": "Tech", "CSCO": "Tech", "QCOM": "Tech", "TXN": "Tech", "INTC": "Tech",
     "GOOGL": "Kommunikáció", "META": "Kommunikáció", "NFLX": "Kommunikáció", "DIS": "Kommunikáció",
@@ -398,23 +409,265 @@ DEFAULT_UNIVERSE: Dict[str, str] = {
     "LIN": "Anyag", "NEE": "Közmű",
 }
 
+# =====================================================================================
+# 1/a. DINAMIKUS UNIVERZUM  (v5.2: az aktuális S&P 500 napi gyorsítótárral, tartalék a FALLBACK_UNIVERSE)
+# =====================================================================================
+
+# A GICS-szektorok a meglévő (magyar) szektorcímkékre, hogy a szektorlimit a tartaléklistával is egységesen számoljon.
+GICS_SECTOR_HU: Dict[str, str] = {
+    "Information Technology": "Tech", "Communication Services": "Kommunikáció",
+    "Consumer Discretionary": "Fogy. ciklikus", "Consumer Staples": "Fogy. alap", "Financials": "Pénzügy",
+    "Health Care": "Egészségügy", "Energy": "Energia", "Industrials": "Ipar", "Materials": "Anyag",
+    "Utilities": "Közmű", "Real Estate": "Ingatlan",
+}
+SP500_WIKI_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+SP500_CSV_URL = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
+UNIVERSE_RETRY_SEC = 1800          # sikertelen letöltés után legközelebb fél óra múlva próbálja újra
+UNIVERSE_MAX_STALE_DAYS = 30       # ennél régebbi gyorsítótárat már nem használ (inkább a tartaléklistát)
+UNIVERSE_SEEN_DAYS = 400           # ennyi ideig emlékszik a listából kikerült papírokra (szektor, zárási javaslat)
+SURVIVORSHIP_WARNING = (
+    "A backtest az aktuális (mai) komponenseken fut. Mivel a múltban kiesett papírokat nem tartalmazza "
+    "(Point-in-Time adatok hiányában), az eredmény túlélési torzítást tartalmaz, így a jövőbeli élő hozamok "
+    "várhatóan alacsonyabbak lesznek.")
+SURVIVORSHIP_DETAIL = (
+    "A torzítás momentum-stratégiánál nagy: egy 1997-2026-os, időpont-helyes S&P 500 tagsággal végzett ellenőrzésben a "
+    "'momentum' profil a mai tagokon évi ~37%-ot mutatott, a valós (akkori) tagokon ~19%-ot.")
+
+_UNI_LOCK = threading.Lock()       # a memóriabeli állapot (rövid ideig fogjuk)
+_UNI_DL_LOCK = threading.Lock()    # egyszerre csak egy letöltés
+_UNI_MEM: Dict[str, Any] = {"day": None, "map": None, "src": "", "kind": "", "next_try": 0.0, "sectors": None,
+                            "gone": {}}
+
+
+def _universe_mode() -> str:
+    """IBKR_UNIVERSE_SOURCE: sp500 (alap) = dinamikus S&P 500 | fix = a régi 49 papíros lista."""
+    v = os.environ.get("IBKR_UNIVERSE_SOURCE", "sp500").strip().lower()
+    return "fix" if v in ("fix", "fixed", "fallback", "static", "statikus", "regi", "49") else "sp500"
+
+
+def _http_get(url: str, timeout: float = 15.0) -> str:
+    # saját User-Agent: a Wikipédia az alapértelmezett (Python-urllib) azonosítót 403-mal elutasítja
+    req = urllib.request.Request(url, headers={"User-Agent": f"Mozilla/5.0 (compatible; IBKR-Quant-MCP/{VERSION}; personal research)"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode(r.headers.get_content_charset() or "utf-8", errors="replace")
+
+
+def _parse_sp500(df: pd.DataFrame) -> Dict[str, str]:
+    """{ticker: szektor} egy S&P 500 táblázatból (Symbol + GICS Sector oszlop). Osztályonként egy részvény (GOOGL/GOOG,
+    FOXA/FOX, NWSA/NWS: a hosszabb tickert tartja meg). A pontot tartalmazó tickerek (BRK.B, BF.B) kimaradnak, mert
+    az IB ('BRK B') és a Yahoo ('BRK-B') másképp jelöli őket. Szerkezeti hiba vagy gyanúsan rövid lista -> ValueError."""
+    cols = {str(c).strip().lower(): c for c in df.columns}
+    sym_c = next((cols[k] for k in ("symbol", "ticker", "ticker symbol") if k in cols), None)
+    sec_c = next((cols[k] for k in ("gics sector", "sector") if k in cols), None)
+    if sym_c is None or sec_c is None:
+        raise ValueError(f"ismeretlen táblázat-szerkezet: {list(df.columns)[:8]}")
+    cik_c = cols.get("cik")
+    out: Dict[str, str] = {}
+    by_cik: Dict[str, str] = {}
+    for _, row in df.iterrows():
+        s = str(row[sym_c]).strip().upper()
+        if not SYMBOL_RE.match(s) or "." in s or "-" in s:
+            continue
+        sec = GICS_SECTOR_HU.get(str(row[sec_c]).strip(), "Ismeretlen")
+        cik = str(row[cik_c]).strip().lstrip("0") if cik_c is not None and pd.notna(row[cik_c]) else ""
+        if cik and cik in by_cik:
+            prev = by_cik[cik]
+            if len(s) <= len(prev):
+                continue
+            out.pop(prev, None)
+        if cik:
+            by_cik[cik] = s
+        out[s] = sec
+    if len(out) < 400 or len(set(out.values()) - {"Ismeretlen"}) < 8:
+        raise ValueError(f"gyanús lista: {len(out)} papír, {len(set(out.values()))} szektor")
+    return out
+
+
+def _fetch_sp500_wikipedia() -> Dict[str, str]:
+    """A Wikipédia 'List of S&P 500 companies' táblázata (pandas.read_html, lxml kell hozzá)."""
+    page = _http_get(SP500_WIKI_URL)
+    try:
+        tables = pd.read_html(io.StringIO(page), attrs={"id": "constituents"})
+    except (ValueError, ImportError):              # nincs ilyen azonosítójú tábla (a pandas ilyenkor a html5lib-et is
+        # megpróbálja, ezért ImportError is jöhet): az első 'Symbol' oszlopot tartalmazó táblázat
+        tables = pd.read_html(io.StringIO(page), match="Symbol")
+    errs = []
+    for t in tables:
+        try:
+            return _parse_sp500(t)
+        except ValueError as e:
+            errs.append(str(e))
+    raise ValueError("nem találom az S&P 500 táblázatot: " + "; ".join(errs[:2]))
+
+
+def _fetch_sp500_github() -> Dict[str, str]:
+    """Tartalék forrás: a Wikipédia-táblázat GitHubon tárolt, rendszeresen frissített CSV-másolata."""
+    return _parse_sp500(pd.read_csv(io.StringIO(_http_get(SP500_CSV_URL))))
+
+
+SP500_SOURCES = (("Wikipédia", _fetch_sp500_wikipedia), ("GitHub-másolat", _fetch_sp500_github))
+
+
+def _read_universe_cache() -> dict:
+    d = _read_json(UNIVERSE_FILE, {})
+    if not isinstance(d, dict) or not isinstance(d.get("universe"), dict):
+        return {}
+    uni = {str(k): str(v) for k, v in d["universe"].items() if SYMBOL_RE.match(str(k))}
+    if len(uni) < 400:
+        return {}
+    d["universe"] = uni
+    d["seen"] = d.get("seen") if isinstance(d.get("seen"), dict) else {}
+    return d
+
+
+def _cache_age_days(d: dict) -> Optional[int]:
+    try:
+        return (ny_today() - dt.date.fromisoformat(str(d.get("date")))).days
+    except (TypeError, ValueError):
+        return None
+
+
+def _write_universe_cache(day: str, source: str, uni: Dict[str, str], old: dict) -> dict:
+    """Mentés napi dátumbélyeggel. A 'seen' a korábban látott tagok szektorát és utolsó napját őrzi (a listából
+    kikerült, de még tartott papírok szektorlimitjéhez és zárási javaslatához)."""
+    seen = {k: v for k, v in (old.get("seen") or {}).items() if isinstance(v, list) and len(v) == 2}
+    for s, sec in uni.items():
+        seen[s] = [sec, day]
+    cutoff = str(ny_today() - dt.timedelta(days=UNIVERSE_SEEN_DAYS))
+    seen = {k: v for k, v in seen.items() if str(v[1]) >= cutoff}
+    d = {"date": day, "source": source, "fetched": dt.datetime.now().isoformat(timespec="seconds"),
+         "count": len(uni), "universe": uni, "seen": seen}
+    try:
+        _write_json(UNIVERSE_FILE, d)
+    except Exception:
+        log.exception("az univerzum-gyorsítótár mentése nem sikerült")
+    return d
+
+
+def _set_universe_mem(day: str, uni: Dict[str, str], src: str, kind: str, cache: dict) -> None:
+    seen = cache.get("seen") or {}
+    gone = {k: str(v[1]) for k, v in seen.items() if k not in uni and isinstance(v, list) and len(v) == 2}
+    sectors = {**FALLBACK_UNIVERSE, **{k: v[0] for k, v in seen.items() if isinstance(v, list) and v}, **uni}
+    with _UNI_LOCK:
+        _UNI_MEM.update(day=day, map=dict(uni), src=src, kind=kind, sectors=sectors,
+                        gone=gone if kind in ("live", "stale") else {})
+
+
+def get_dynamic_universe(force: bool = False) -> Tuple[Dict[str, str], str]:
+    """Az aktuális S&P 500 összetétele {TICKER: szektor} formában és a forrás leírása. Kivételt nem dob.
+    Sorrend: memória (ma már betöltve) -> mai gyorsítótár (universe_cache.json) -> letöltés (Wikipédia, majd a
+    GitHub-másolat) -> legfeljebb 30 napos gyorsítótár -> FALLBACK_UNIVERSE. Sikertelen letöltés után fél óráig nem
+    próbálkozik újra, hogy a hálózat kiesése ne lassítsa a kockázati kaput és a napi rutint."""
+    today = str(ny_today())
+    with _UNI_LOCK:
+        m = dict(_UNI_MEM)
+    if not force and m["map"] and m["day"] == today and (m["kind"] == "live" or time.time() < m["next_try"]):
+        return dict(m["map"]), m["src"]
+    with _UNI_DL_LOCK:
+        with _UNI_LOCK:
+            m = dict(_UNI_MEM)
+        if not force and m["map"] and m["day"] == today and (m["kind"] == "live" or time.time() < m["next_try"]):
+            return dict(m["map"]), m["src"]
+        try:
+            cache = _read_universe_cache()
+        except Exception:
+            cache = {}
+        if not force and cache.get("date") == today:
+            uni = cache["universe"]
+            src = f"S&P 500 ({cache.get('source', '?')}, {today}, {len(uni)} papír)"
+            _set_universe_mem(today, uni, src, "live", cache)
+            return dict(uni), src
+        if force or time.time() >= m["next_try"]:
+            for name, fn in SP500_SOURCES:
+                try:
+                    uni = fn()
+                except Exception as e:                 # hálózati hiba, megváltozott oldal, hiányzó lxml...
+                    log.warning("S&P 500 lista (%s) nem tölthető le: %s: %s", name, type(e).__name__, e)
+                    continue
+                cache = _write_universe_cache(today, name, uni, cache)
+                src = f"S&P 500 ({name}, {today}, {len(uni)} papír)"
+                _set_universe_mem(today, uni, src, "live", cache)
+                with _UNI_LOCK:
+                    _UNI_MEM["next_try"] = 0.0
+                journal("UNIVERSE", source=name, n=len(uni))
+                return dict(uni), src
+            with _UNI_LOCK:
+                _UNI_MEM["next_try"] = time.time() + UNIVERSE_RETRY_SEC
+        age = _cache_age_days(cache) if cache else None
+        if cache and age is not None and 0 <= age <= UNIVERSE_MAX_STALE_DAYS:
+            uni = cache["universe"]
+            src = f"S&P 500 (gyorsítótár: {cache.get('date')}, {len(uni)} papír; a mai letöltés nem sikerült)"
+            _set_universe_mem(today, uni, src, "stale", cache)
+            return dict(uni), src
+        src = f"tartalék fix lista ({len(FALLBACK_UNIVERSE)} papír; az S&P 500 lista nem érhető el)"
+        _set_universe_mem(today, FALLBACK_UNIVERSE, src, "fallback", cache or {})
+        return dict(FALLBACK_UNIVERSE), src
+
 
 def universe() -> Dict[str, str]:
-    """Az alap univerzum; IBKR_UNIVERSE=AAPL,MSFT,... környezeti változóval felülírható."""
+    """Az univerzum {ticker: szektor}: elsődlegesen az aktuális S&P 500 (naponta egyszer letöltve, gyorsítótárral),
+    ennek híján a FALLBACK_UNIVERSE. IBKR_UNIVERSE=AAPL,MSFT,... felülírja (a szektort ilyenkor is az S&P 500
+    listából veszi, ha ismert); IBKR_UNIVERSE_SOURCE=fix a régi 49 papíros listát kéri."""
     env = os.environ.get("IBKR_UNIVERSE", "").strip()
+    fix = _universe_mode() == "fix"
     if not env:
-        return dict(DEFAULT_UNIVERSE)
+        return dict(FALLBACK_UNIVERSE) if fix else get_dynamic_universe()[0]
+    if not fix:
+        get_dynamic_universe()                     # a szektorokhoz (naponta egyszer, kivételt nem dob)
+    secs = _sector_map()
     out = {}
     for s in env.split(","):
         s = s.strip().upper()
         if SYMBOL_RE.match(s):
-            out[s] = DEFAULT_UNIVERSE.get(s, "Ismeretlen")
-    return out or dict(DEFAULT_UNIVERSE)
+            out[s] = secs.get(s, "Ismeretlen")
+    return out or dict(FALLBACK_UNIVERSE)
+
+
+def universe_source() -> str:
+    """Az univerzum forrásának leírása a jelentésekhez (hálózati hívás nélkül)."""
+    if os.environ.get("IBKR_UNIVERSE", "").strip():
+        return "kézi lista (IBKR_UNIVERSE)"
+    if _universe_mode() == "fix":
+        return f"fix lista ({len(FALLBACK_UNIVERSE)} papír, IBKR_UNIVERSE_SOURCE=fix)"
+    with _UNI_LOCK:
+        src = _UNI_MEM.get("src")
+    if src:
+        return src
+    d = _read_universe_cache()
+    return (f"S&P 500 (gyorsítótár: {d.get('date')}, {len(d['universe'])} papír)" if d
+            else "S&P 500 (még nincs letöltve)")
+
+
+def _sector_map() -> Dict[str, str]:
+    """{ticker: szektor} hálózati hívás nélkül: az aktuális lista, a korábban látott tagok és a tartaléklista."""
+    with _UNI_LOCK:
+        m = _UNI_MEM.get("sectors")
+    if m is None:
+        try:
+            d = _read_universe_cache()
+        except Exception:
+            d = {}
+        seen = {k: v[0] for k, v in (d.get("seen") or {}).items() if isinstance(v, list) and v}
+        m = {**FALLBACK_UNIVERSE, **seen, **(d.get("universe") or {})}
+        with _UNI_LOCK:
+            if _UNI_MEM.get("sectors") is None:
+                _UNI_MEM["sectors"] = m
+    return m
+
+
+def universe_dropouts() -> Dict[str, str]:
+    """A dinamikus listából kikerült (korábban tag) papírok {ticker: utoljára látva}. A tartaléklistánál üres, hogy
+    egy hálózati hiba miatt ne javasoljon zárást."""
+    if os.environ.get("IBKR_UNIVERSE", "").strip() or _universe_mode() == "fix":
+        return {}
+    with _UNI_LOCK:
+        return dict(_UNI_MEM.get("gone") or {})
 
 
 def sector_of(sym: str) -> str:
-    """Az univerzumon kívüli papírok közös 'Ismeretlen' szektorba kerülnek (óvatos: rájuk is él a szektorlimit)."""
-    return universe().get(sym, DEFAULT_UNIVERSE.get(sym, "Ismeretlen"))
+    """Az ismeretlen papírok közös 'Ismeretlen' szektorba kerülnek (óvatos: rájuk is él a szektorlimit).
+    Hálózati hívás nélkül dolgozik (a kockázati kapu ne várjon letöltésre)."""
+    return _sector_map().get(sym, "Ismeretlen")
 
 # =====================================================================================
 # 2. KÖNYVTÁRAK, NAPLÓ, ÁLLAPOT  (fájlzár, sérült JSON kezelése)
@@ -433,6 +686,7 @@ KILL_FILE = STATE_DIR / "KILL_SWITCH"
 JOURNAL_FILE = STATE_DIR / "journal.csv"
 LOCK_FILE = STATE_DIR / ".state.lock"
 PROFILE_FILE = STATE_DIR / "profile.json"
+UNIVERSE_FILE = STATE_DIR / "universe_cache.json"         # v5.2: a napi S&P 500 lista
 
 log = logging.getLogger("ibkr_quant")
 
@@ -1429,6 +1683,9 @@ def fetch_yahoo(symbols: List[str], period: str = "5y") -> Dict[str, pd.DataFram
     return out
 
 
+YAHOO_CHUNK = 100          # v5.2: az S&P 500 univerzumot több kötegben töltjük le a Yahoo-ról
+
+
 def load_prices(symbols: List[str], use_ib: bool = True, progress=None, chunk: int = 8
                 ) -> Tuple[Dict[str, pd.DataFrame], Dict[str, str]]:
     """({szimbólum: DataFrame}, {szimbólum: forrás}). Az IB-letöltés kis adagokban fut, hogy közben más
@@ -1464,9 +1721,14 @@ def load_prices(symbols: List[str], use_ib: bool = True, progress=None, chunk: i
         if progress:
             progress(f"árfolyamok (Yahoo): {len(rest)} szimbólum")
         try:
-            for s, df in fetch_yahoo(rest).items():
-                data[s], src[s] = df, "Yahoo"
-                save_cache(s, df)
+            for i in range(0, len(rest), YAHOO_CHUNK):
+                if i:
+                    time.sleep(1.0)
+                    if progress:
+                        progress(f"árfolyamok (Yahoo): {i}/{len(rest)}")
+                for s, df in fetch_yahoo(rest[i:i + YAHOO_CHUNK]).items():
+                    data[s], src[s] = df, "Yahoo"
+                    save_cache(s, df)
         except ImportError:
             if CFG.data_source == "yahoo" or not data:
                 raise
@@ -1751,7 +2013,9 @@ def backtest_momentum(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], to
     if spy_r is not None:
         curves["SPY"] = pd.Series(np.cumprod(1 + spy_r), index=dates)
     notes = [
-        "Az univerzum a MAI nagy cégekből áll (túlélési torzítás): a backtest valószínűleg felülbecsüli a hozamot.",
+        SURVIVORSHIP_WARNING,
+        SURVIVORSHIP_DETAIL,
+        f"Univerzum: {universe_source()}; a tesztben {len(syms)} papír.",
         f"Végrehajtás {lag} nap késleltetéssel a jel után; költség {c.cost_bps_side:.0f} bp/oldal.",
         f"A teszt 100%-ban befektetett top-{top_n} portfóliót mér. Élesben egy pozíció max. "
         f"{c.max_position_pct * 100:.0f}%, összesen max. {c.max_total_exposure_pct * 100:.0f}%, stop: {stop_text(c)}: "
@@ -3005,6 +3269,7 @@ def _backtest_text(r: dict, src_note: str, eq_src: str) -> str:
     L = [f"--- BACKTEST: az elmúlt {r['months']} hónap ({r['days']} kereskedési nap: {r['start']} -> {r['end']}), "
          f"profil: {r['profile']} ---",
          f"Adat: {src_note}. Első jel a {r['signal_date']} záróárán, végrehajtás {r['lag']} nappal később.",
+         f"Univerzum: {universe_source()}",
          f"Stratégia: {r.get('settings', '')}",
          f"1) A stratégia jele (top-{r['top_n']} egyenlő súllyal, 100%-ban befektetve): {r['sig_total'] * 100:+.2f}% "
          f"(legnagyobb visszaesés közben: {r['sig_maxdd'] * 100:.1f}%)",
@@ -3039,8 +3304,9 @@ def _backtest_text(r: dict, src_note: str, eq_src: str) -> str:
             L.append(f"- {c['months']} hónap ({c['start']} -> {c['end']}): jel {c['sig_total'] * 100:+.1f}%, szerver "
                      f"{c['live_total'] * 100:+.1f}%, SPY {c['spy'] * 100:+.1f}%, egyenlő súlyú {c['ew'] * 100:+.1f}%")
     L += ["Fontos:",
+          f"- FIGYELEM: {SURVIVORSHIP_WARNING}",
+          f"- {SURVIVORSHIP_DETAIL}",
           "- 1 hónap = 1 újrasúlyozás: ekkora ablakban a véletlen dominál, a stratégia minőségéről nem mond semmit.",
-          "- Az univerzum a MAI nagy cégekből áll (túlélési torzítás); ez a hosszabb ablakokat felfelé húzza.",
           "- A szimuláció havi rotációt feltételez. Élesben a napi rutin javasolja a zárást (havi forduló: a hónap első "
           "napjain); a zárást neked kell jóváhagynod (prepare_close_position, majd a jelszó).",
           "- Félméret-mód: védekező rezsimben az új pozíció fél méretű, a megtartott változatlan; a rezsim javulásakor a "
@@ -3211,7 +3477,10 @@ def _scanner_symbols(ib, ibm, codes: Tuple[str, ...]) -> List[str]:
 
 def run_opportunity_scan(tickers: List[str], top: int = 10, include_scanner: bool = True, progress=lambda m: None) -> dict:
     uni = universe()
-    cands = list(dict.fromkeys(tickers)) if tickers else list(uni)
+    # a jelöltek legfeljebb 90 papír: a teljes S&P 500 helyett (abból csak az ábécé eleje férne bele, a szkenner
+    # találatai pedig kimaradnának) a nagy, likvid tartaléklista ma is indextag papírjai, mellé az IB szkennerek
+    base = list(uni) if len(uni) <= 60 else [s for s in FALLBACK_UNIVERSE if s in uni]
+    cands = list(dict.fromkeys(tickers)) if tickers else base
     scanned: List[str] = []
     if include_scanner and not tickers:
         progress("IB szkennerek (52 hetes mélypont közelében, élénk forgalom)")
@@ -3899,6 +4168,7 @@ def run_daily_routine(progress=lambda m: None) -> str:
         log.exception("PDF hiba")
     # ---- összefoglaló szöveg
     L = [f"NAPI RUTIN - {ny_today()} ({mode_label()}, v{VERSION}, profil: {CFG.risk_profile})",
+         f"Univerzum: {universe_source()}",
          f"Adat: {len(data)}/{len(syms)} szimbólum (" + ", ".join(f"{k}: {v}" for k, v in cnt.items()) + ")"
          + (f" | hiányzik: {', '.join(missing[:8])}" if missing else ""),
          "Piaci rezsim: " + (reg["text"].replace("védekező (nincs új vétel)", "védekező (az új pozíciók fél méretűek)")
@@ -3915,7 +4185,8 @@ def run_daily_routine(progress=lambda m: None) -> str:
         L.append(f"Backtest-kapu ({bt['start']} - {bt['end']}, {bt['lag']} napos késleltetés): "
                  + ("ÁTMENT" if bt["passed"] else "NEM MENT ÁT - " + "; ".join(failed))
                  + f" | Sharpe {bt['strategy']['sharpe']:.2f}, PSR {bt['strategy']['psr']:.2f}, többlethozam {bt['excess_cagr'] * 100:+.1f}%/év"
-                 + ("" if CFG.require_gate else " (ebben a profilban nem kötelező)"))
+                 + ("" if CFG.require_gate else " (ebben a profilban nem kötelező)")
+                 + " | túlélési torzítás: a mai tagokon mérve, a valós hozam várhatóan kisebb")
     else:
         L.append(f"Backtest: nem futott ({bt.get('reason')})")
     if ctx is not None:
@@ -3973,11 +4244,13 @@ def core_note(ctx: dict) -> str:
 
 def exit_suggestions(ctx: dict, rank: pd.DataFrame, reg: dict, uni: Dict[str, str]) -> List[Tuple[str, str]]:
     """Mely pozíciókat zárná a stratégia: SMA200 alá esett, kiesett a rangsor első 2×N helyéről (puffer a felesleges
-    forgás ellen; a havi forduló napjain az első N helyről), védekező piaci rezsim; opciónál a közeli lejárat."""
+    forgás ellen; a havi forduló napjain az első N helyről), védekező piaci rezsim, kikerült a dinamikus univerzumból
+    (S&P 500); opciónál a közeli lejárat."""
     out: List[Tuple[str, str]] = []
     ok = eligible_rank(rank)
     lim, strict = exit_rank_limit()
     top_set = set(ok["symbol"].head(lim)) if len(ok) else set()
+    gone = universe_dropouts()                      # v5.2: a dinamikus listából (S&P 500) kikerült papírok
     for key, p in ctx["positions"].items():
         if p["qty"] <= 0:
             continue
@@ -3998,6 +4271,8 @@ def exit_suggestions(ctx: dict, rank: pd.DataFrame, reg: dict, uni: Dict[str, st
                 why.append("negatív lett a 12 havi hozama (abszolút momentum)")
             elif s not in top_set:
                 why.append(f"kiesett a momentum-rangsor első {lim} helyéről" + (" (havi forduló)" if strict else ""))
+        elif s in gone and s not in uni and s not in core_symbol_set():
+            why.append(f"kikerült az univerzumból (S&P 500; utoljára a {gone[s]}-i listán szerepelt)")
         if why:
             out.append((s, "; ".join(why)))
     return out
@@ -4015,7 +4290,9 @@ def _routine_pdf(reg, bt, rank, proposals, skipped, blockers, ctx, issues, cnt, 
         B.append(("p", f"Számla: {_f(a.get('equity_usd'), 0)} USD (alapdeviza {a.get('base_ccy')}), elérhető "
                        f"{_f(a.get('avail_usd'), 0)} USD | napi {_pct(rk.get('day_ret'), 2)}, heti {_pct(rk.get('week_ret'), 2)}, "
                        f"csúcstól {_pct(rk.get('dd'), 2)} | kill switch: {'BE' if ctx['kill'] else 'ki'}"))
+    B.append(("p", f"Univerzum: {universe_source()}"))
     B.append(("h", "Backtest-kapu"))
+    B.append(("p", f"FIGYELEM: {SURVIVORSHIP_WARNING}"))
     if bt.get("ok"):
         B.append(("p", f"Időszak: {bt['start']} - {bt['end']}, {bt['n_symbols']} papír, átl. forgás {bt['avg_turnover']:.2f}/újrasúlyozás"))
         B.append(("table", [["Ellenőrzés", "Eredmény", "Érték"]] + [[c[0], "OK" if c[1] else "BUKOTT", c[2]] for c in bt["checks"]]))
@@ -4026,7 +4303,8 @@ def _routine_pdf(reg, bt, rank, proposals, skipped, blockers, ctx, issues, cnt, 
             B.append(("table", [["top_n", "skip", "Sharpe", "többlethozam/év"]]
                       + [[g["top_n"], g["skip"], f"{g['sharpe']:.2f}", f"{g['excess'] * 100:+.1f}%"] for g in bt["grid"]]))
         for n in bt["notes"]:
-            B.append(("li", n))
+            if n != SURVIVORSHIP_WARNING:            # fent már kiemelve szerepel
+                B.append(("li", n))
     else:
         B.append(("p", f"Nem futott: {bt.get('reason')}"))
     B.append(("h", "Momentum-rangsor (top 15, likvid papírok)"))
@@ -4083,7 +4361,7 @@ def _routine_pdf(reg, bt, rank, proposals, skipped, blockers, ctx, issues, cnt, 
                 B.append(("li", f"{sym} " + option_idea_text(idea, opp["equity"]).split("\n")[0]))
         else:
             B.append(("p", "Nincs pontozható papír."))
-    B.append(("p", "Ez a jelentés nem befektetési tanács. A backtest túlélési torzítást tartalmaz, a Monte Carlo "
+    B.append(("p", "Ez a jelentés nem befektetési tanács. " + SURVIVORSHIP_WARNING + " A Monte Carlo "
                    "feltevéseken alapul, a vételi döntés és a felelősség a felhasználóé."))
     path = OUT_DIR / f"Napi_Jelentes_{ny_today():%Y%m%d}.pdf"
     return build_pdf(path, "IBKR Quant - Napi jelentés", B)
@@ -4196,7 +4474,7 @@ def status() -> str:
         L.extend(f"- {i}" for i in issues)
     with _ROUTINE_LOCK:
         rs = _ROUTINE.get("state")
-    L.append(f"Napi rutin: {rs}")
+    L.append(f"Napi rutin: {rs} | univerzum: {universe_source()}")
     return "\n".join(L)
 
 
@@ -4980,6 +5258,8 @@ def generate_pdf_report(filename: str, content: str) -> str:
             blocks.append(("space", 6))
         else:
             blocks.append(("p", s))
+    if "backtest" in (content or "").lower() and SURVIVORSHIP_WARNING not in (content or ""):
+        blocks += [("h", "Figyelmeztetés"), ("p", SURVIVORSHIP_WARNING)]   # v5.2: backtestet tartalmazó jelentésben
     path = OUT_DIR / f"{_safe_name(filename)}.pdf"
     return f"PDF elkészült: {build_pdf(path, title, blocks)}"
 
