@@ -2,7 +2,7 @@
 
 **Cél:** évi 40–60% hozam, akár −70…−80%-os visszaeséssel, de úgy, hogy egy válság ne nullázza le a számlát.
 **Röviden: a 40–60% egyik vizsgált megközelítéssel sem érhető el tartósan.** A legjobb, válságot túlélő beállítás
-1997–2026 között évi ~26%-ot hozott. Ebből ~4 százalékpont a 2026-os félév félvezető-rallyja: 2025 végéig évi ~22%.
+1997–2026 között évi ~27%-ot hozott. Ebből ~4 százalékpont a 2026-os félév félvezető-rallyja: 2025 végéig évi ~22%.
 
 ## Módszer
 
@@ -67,11 +67,12 @@
 ## A beépített két profil (`ibkr_mcp_v5.py` v5.3, csak PAPER számlán)
 
 Az alábbi számok már a szerverbe épített szabályokkal készültek, a kötelező 45%-os vészstoppal és a valós
-végrehajtási késleltetéssel:
+végrehajtási késleltetéssel (a stop után a rész másnap visszavásárol, ha a jel még risk-on;
+agressziv_alpha: 4 stop-kilépés 30 év alatt, tokeattetes_mag: 0):
 
 | | évi hozam 1997–2026 | 1997–2025 | 2012–2025 | max. visszaesés | Sharpe | legrosszabb évek |
 |---|---:|---:|---:|---:|---:|---|
-| **agressziv_alpha** | **26.2%** | 21.8% | 29.0% | −59.7% | 0.73 | 2010 −31%, 2018 −30%, 2000 −22% |
+| **agressziv_alpha** | **26.7%** | 22.3% | 29.2% | −59.7% | 0.74 | 2018 −30%, 2010 −30%, 2000 −22% |
 | **tokeattetes_mag** | 22.3% | 20.9% | 25.2% | **−42.1%** | **0.77** | 2022 −22%, 2000 −22%, 2011 −18% |
 | lendulet (összehasonlítás) | 20.7% | 17.5% | 21.8% | −66.0% | 0.67 | 2008 −47%, 2000 −35%, 2018 −32% |
 | SPY | 10.0% | 9.9% | 14.8% | −55.2% | 0.59 | 2008 −37% |
@@ -80,8 +81,10 @@ Válságokban (a csúcstól a mélypontig):
 
 | | dotcom 2000–02 | 2008 | Covid 2020 | 2022 |
 |---|---:|---:|---:|---:|
-| agressziv_alpha | −41% | −42% | −55% | −24% |
+| agressziv_alpha | −33% | −42% | −53% | −24% |
 | tokeattetes_mag | −33% | −22% | −18% | −23% |
+| lendulet | −63% | −56% | −29% | +23% |
+| SPY | −48% | −55% | −34% | −24% |
 
 **Működési szabályok**
 
