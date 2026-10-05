@@ -195,3 +195,30 @@ def test_vészfék_torli_a_fuggo_veteleket_de_a_stopokat_nem(e):
     assert stop.orderStatus.status == "PreSubmitted"
     assert "Hibás" in e.srv.deactivate_kill_switch("rossz")
     assert "kikapcsolva" in e.srv.deactivate_kill_switch(PHRASE)
+
+
+@pytest.mark.parametrize("args, varhato", [
+    (["NVDA"], "SELL 10 / 10 db NVDA"),
+    (["NVDA", "4"], "SELL 4 / 10 db NVDA"),
+    (["NVDA", "4db"], "SELL 4 / 10 db NVDA"),
+    (["NVDA 4"], "SELL 4 / 10 db NVDA"),                                    # a menüből egy sorban
+    (["NVDA", "2026-11-20", "150C"], "SELL 2 / 2 × NVDA 2026-11-20 150C"),
+    (["NVDA", "2026-11-20", "150C", "1"], "SELL 1 / 2 × NVDA 2026-11-20 150C"),
+    (["NVDA", "xyz"], "Nem értem"),
+])
+def test_parancssori_zaras(e, capsys, args, varhato):
+    px = e.px("NVDA")
+    e.ib.add_position("NVDA", 10, avg_cost=px)
+    e.ib.add_stop("NVDA", 10, round(px * 0.55, 2))
+    e.ib.add_option("NVDA", "2026-11-20", 150.0, "C", qty=2, avg_premium=4.0, bid=6.0, ask=6.2)
+    e.srv._cli_input = lambda prompt: ""                              # a jelszókérésnél megszakítja
+    out = e.srv._cli_run("zaras", args) + capsys.readouterr().out
+    assert varhato in out, out
+    assert not e.ib.placed
+
+
+def test_megszunt_tokeattetes_etf_zarasi_javaslatot_kap(e):
+    e.ib.prices["SOXL"] = 40.0
+    e.ib.add_position("SOXL", 10, avg_cost=40.0)
+    txt = e.srv.run_daily_routine()
+    assert "- SOXL: a v6.0-ban megszűnt tőkeáttételes profil" in txt

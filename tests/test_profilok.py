@@ -142,3 +142,62 @@ def test_backtest_argumentumok(load_server):
     srv = load_server()
     assert srv._cli_backtest_args(["24"]) == (24, 0.0, "")
     assert srv._cli_backtest_args(["24", "5000", "lendület"]) == (24, 5000.0, "lendulet")
+
+
+def test_v53_alapertelmezett_konzervativ_felhasznalo(load_server, tmp_path):
+    """v5.3-ig a kódban rögzített alapprofil a 'konzervativ' volt: aki sosem váltott, annak is szólni kell."""
+    out = tmp_path / "regi"
+    (out / "state").mkdir(parents=True)
+    (out / "state" / "state.json").write_text('{"day": "2026-10-02", "trades": 0}', encoding="utf-8")
+    srv = load_server(out_dir=out)
+    assert srv.CFG.risk_profile == "mag"
+    assert "konzervativ" in srv._PROFILE_NOTE[0] and "v5.3 alapértelmezett" in srv._PROFILE_NOTE[0]
+    assert json.loads(srv.PROFILE_FILE.read_text(encoding="utf-8"))["migrated_from"] == "konzervativ"
+
+
+def test_uj_telepites_nem_kap_atallasi_uzenetet(load_server, tmp_path):
+    out = tmp_path / "uj"
+    srv = load_server(out_dir=out)
+    assert srv._PROFILE_NOTE[0] == ""
+    srv.journal("TESZT")                                              # a v6 már írt állapotot
+    srv2 = load_server(out_dir=out)
+    assert srv2._PROFILE_NOTE[0] == "" and srv2.CFG.risk_profile == "mag"
+
+
+def test_kornyezeti_valtozo_nyer_az_alapprofil_atallasa_felett(load_server):
+    """A v5.3 alapprofiljáról (nem a felhasználó választása) történt átállás után a később beállított
+    IBKR_RISK_PROFILE érvényesül."""
+    srv = load_server(env={"IBKR_RISK_PROFILE": "lendület"},
+                      profile_file={"profile": "mag", "migrated_from": "konzervativ", "implicit": True})
+    assert srv.CFG.risk_profile == "lendulet"
+    srv._PROFILE_MTIME[0] = None
+    srv.show_risk_profile()
+    assert srv.CFG.risk_profile == "lendulet"
+
+
+def test_parancssori_valtas_utan_eltunik_a_figyelmeztetes(load_server):
+    srv = load_server(profile_file={"profile": "agressziv_alpha"})
+    assert srv._PROFILE_NOTE[0]
+    srv.PROFILE_FILE.write_text(json.dumps({"profile": "momentum"}), encoding="utf-8")   # egy másik folyamat írta
+    srv._PROFILE_MTIME[0] = None
+    srv.show_risk_profile()
+    assert srv.CFG.risk_profile == "momentum" and srv._PROFILE_NOTE[0] == ""
+
+
+def test_vegrehajtasi_nap_zaras_utan(load_server):
+    srv = load_server()
+    assert srv.routine_day(dt.datetime(2026, 10, 14, 10, 30)) == dt.date(2026, 10, 14)
+    assert srv.routine_day(dt.datetime(2026, 10, 30, 17, 0)) == dt.date(2026, 11, 2)     # péntek zárás után -> hétfő
+    assert srv.routine_day(dt.datetime(2026, 10, 31, 10, 0)) == dt.date(2026, 11, 2)     # szombat
+    assert srv.routine_day(dt.datetime(2026, 11, 25, 16, 30)) == dt.date(2026, 11, 27)   # hálaadás előtt
+    srv.ny_now = lambda: dt.datetime(2026, 10, 30, 17, 0)
+    srv.apply_profile("lendulet")
+    assert srv.exit_rank_limit() == (3, True)          # a rangsor már a pénteki zárót tartalmazza: hétfői forduló
+
+
+def test_regi_javaslattipus_nem_veheto(load_server):
+    srv = load_server()
+    srv.ensure_dirs()
+    srv.PROPOSALS_FILE.write_text(json.dumps({"created": __import__("time").time(), "items": [
+        {"no": 1, "symbol": "SOXL", "kind": "tőkeáttétel", "price": 30.0, "size_scale": 1.0}]}), encoding="utf-8")
+    assert "korábbi verzió" in srv.prepare_proposal_order(1)

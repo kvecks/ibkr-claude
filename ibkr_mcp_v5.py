@@ -38,14 +38,16 @@ VÁLTOZÁSOK
       * Csak a mag (alapértelmezett), a momentum és a lendulet profil maradt. Kikerült a konzervativ, az agressziv,
         az agressziv_alpha és a tokeattetes_mag, és minden, amit csak ezek használtak: a backtest-kapu, az ATR-stop,
         a volatilitással korrigált jel, az SMA200-szűrő papíronként, a Monte Carlo / Kelly, a tőkeáttételes rész és
-        az opciónyitás. Ha a state/profile.json vagy az IBKR_RISK_PROFILE kivett profilt ír, a szerver a 'mag'
-        profilra áll át, és ezt a naplóba és a status kimenetébe is kiírja.
+        az opciónyitás. Ha a state/profile.json vagy az IBKR_RISK_PROFILE kivett profilt ír (vagy a szerver eddig a
+        v5.3 alapprofilján, a konzervativ-on futott), a 'mag' profilra áll át, és ezt a naplóba és a status / rutin
+        kimenetébe is kiírja. A kivett profilok ETF-jeire (SOXL, UPRO, TLT...) a napi rutin zárást javasol.
       * Kikerült eszközök: opportunity_scan, option_ideas, prepare_option_order, prepare_option_auto,
         find_mispricing, analyze_upside_for_tickers, scan_market, run_monte_carlo. A méretezés a profil limitjeiből
         számol. Meglévő opciós pozíció továbbra is zárható (prepare_close_position), a lejárati figyelmeztetés maradt.
       * Javítás: a napi rutin csak a tartási határon belülről vesz (a havi forduló napjain top-N, egyébként top-2N),
         nem a top-3N-ből. Korábban a megvett papír egy része másnap zárási javaslatot kapott (a zárások ~45%-a a
-        vétel utáni 4 napon belül); a run_backtest is így számol.
+        vétel utáni 4 napon belül); a run_backtest is így számol. Zárás után (és hétvégén) futtatva a rutin a
+        következő kereskedési napra számol (havi forduló).
       * Egyszerűbb parancsok („rutin”, „javaslatok”, „vétel 1”, „zárás NVDA”, „profil lendület”, „backtest 24”,
         „státusz”, „vészfék”), a profilnevek ékezettel és anélkül is működnek. Tesztek: tests/ (IB nélkül).
 
@@ -237,7 +239,8 @@ REMOVED_PROFILES: Dict[str, Tuple[str, ...]] = {
     "konzervativ": ("konzervativ", "conservative", "biztonsagos", "ovatos"),
     "agressziv": ("agressziv", "agresziv", "aggressive", "aggressziv", "agressive", "magas", "kockazatos", "high"),
     "agressziv_alpha": ("agressziv_alpha", "alpha", "high_alpha", "aggressive_alpha"),
-    "tokeattetes_mag": ("tokeattetes_mag", "tokeattetes", "tokeattetel_mag", "tokeattetel", "leveraged", "leverage"),
+    "tokeattetes_mag": ("tokeattetes_mag", "tokeattetes", "tokeattetel_mag", "tokeattetel", "tokeatteteles",
+                        "leveraged", "leverage"),
 }
 
 
@@ -311,9 +314,10 @@ def half_cfg(c: Optional["Config"] = None) -> "Config":
 
 def exit_rank_limit(c: Optional["Config"] = None, day: Optional[dt.date] = None) -> Tuple[int, bool]:
     """Hányadik helyig tarthat meg (és v6.0 óta: hányadik helyig vehet) egy papírt a stratégia: a havi forduló napjain
-    top-N, egyébként top-2N (puffer). day: a vizsgált nap (alap: a mai New York-i nap)."""
+    top-N, egyébként top-2N (puffer). day: a végrehajtás napja (alap: routine_day() - zárás után már a következő
+    kereskedési nap, mert a rangsor akkor a mai záróárat is tartalmazza)."""
     c = c or CFG
-    d = day or ny_today()
+    d = day or routine_day()
     if c.rotation_days > 0 and d.day <= c.rotation_days:
         return c.top_n, True
     return c.top_n * 2, False
@@ -636,6 +640,7 @@ JOURNAL_FILE = STATE_DIR / "journal.csv"
 LOCK_FILE = STATE_DIR / ".state.lock"
 PROFILE_FILE = STATE_DIR / "profile.json"
 UNIVERSE_FILE = STATE_DIR / "universe_cache.json"         # v5.2: a napi S&P 500 lista
+V6_MARK_FILE = STATE_DIR / ".v6_alapprofil"               # v6.0: a mappa már v6-tal indult (lásd _startup_profile)
 
 log = logging.getLogger("ibkr_quant")
 
@@ -818,16 +823,16 @@ def apply_profile(name: str) -> str:
 _PROFILE_NOTE: List[str] = [""]          # v6.0: a kivett profilról való átállás üzenete (status, napló)
 
 
-def _migrate_removed(old: str, source: str, write_file: bool) -> str:
+def _migrate_removed(old: str, source: str, write_file: bool, implicit: bool = False) -> str:
     """Kivett profil helyett a 'mag': napló + status-üzenet; a profilfájlba is beírja (migrated_from mezővel)."""
     note = (f"A(z) '{old}' profil a v6.0-ban megszűnt ({source}), ezért a szerver a '{DEFAULT_PROFILE}' profilra "
-            "állt át. Másik profil: set_risk_profile (mag / momentum / lendulet).")
+            "állt át (a limitjei: show_risk_profile). Másik profil: set_risk_profile (mag / momentum / lendulet).")
     _PROFILE_NOTE[0] = note
     log.warning("%s", note)
     if write_file:
         try:
             with state_tx():
-                _write_json(PROFILE_FILE, {"profile": DEFAULT_PROFILE, "migrated_from": old,
+                _write_json(PROFILE_FILE, {"profile": DEFAULT_PROFILE, "migrated_from": old, "implicit": implicit,
                                            "set_at": dt.datetime.now().isoformat(timespec="seconds")})
         except Exception:
             log.exception("a profilfájl átírása nem sikerült")
@@ -842,6 +847,9 @@ def _startup_profile() -> str:
     raw = str(d.get("profile", "")) if isinstance(d, dict) else ""
     if raw:
         name = _norm_profile(raw)
+        env_name = _norm_profile(os.environ.get("IBKR_RISK_PROFILE", ""))
+        if name and d.get("implicit") and env_name:
+            return env_name                         # a v5.3 alapprofiljáról történt átállás: a környezeti változó nyer
         if name:
             if d.get("migrated_from") and name == DEFAULT_PROFILE:
                 _PROFILE_NOTE[0] = (f"A(z) '{d['migrated_from']}' profil a v6.0-ban megszűnt, ezért a szerver a "
@@ -851,7 +859,14 @@ def _startup_profile() -> str:
         if old:
             return _migrate_removed(old, "state/profile.json", write_file=True)
         log.warning("ismeretlen profil a profilfájlban: %r - az alapértelmezett profilt használom", raw)
-    env = _BASE_CFG.risk_profile
+    env = os.environ.get("IBKR_RISK_PROFILE", "").strip()
+    first_v6 = not V6_MARK_FILE.exists()
+    if not raw:
+        try:                                        # jelzés: ez a mappa már v6-tal futott (lásd lent)
+            ensure_dirs()
+            V6_MARK_FILE.touch(exist_ok=True)
+        except OSError:
+            pass
     name = _norm_profile(env)
     if name:
         return name
@@ -860,6 +875,9 @@ def _startup_profile() -> str:
         return _migrate_removed(old, f"IBKR_RISK_PROFILE={env}", write_file=False)
     if env:
         log.warning("ismeretlen IBKR_RISK_PROFILE: %r - az alapértelmezett '%s' profilt használom", env, DEFAULT_PROFILE)
+    elif not raw and first_v6 and (STATE_FILE.exists() or JOURNAL_FILE.exists()):
+        # v5.3-ig a kódban rögzített alapprofil a 'konzervativ' volt: aki sosem váltott profilt, az azon futott
+        return _migrate_removed("konzervativ", "a v5.3 alapértelmezett profilja", write_file=True, implicit=True)
     return DEFAULT_PROFILE
 
 
@@ -940,6 +958,23 @@ NYSE_HOLIDAYS = {dt.date(*x) for x in [
     (2027, 9, 6), (2027, 11, 25), (2027, 12, 24)]}
 
 
+def next_trading_day(d: dt.date) -> dt.date:
+    d += dt.timedelta(days=1)
+    while d.weekday() >= 5 or d in NYSE_HOLIDAYS:
+        d += dt.timedelta(days=1)
+    return d
+
+
+def routine_day(now: Optional[dt.datetime] = None) -> dt.date:
+    """A nap, amelyen a napi rutin javaslatai végrehajthatók: ma, ha ma kereskedési nap, és a rangsor még a tegnapi
+    záróárakból készül (16:20 előtt); egyébként - zárás után, hétvégén, ünnepnap - a következő kereskedési nap."""
+    n = now or ny_now()
+    d = n.date()
+    if d.weekday() < 5 and d not in NYSE_HOLIDAYS and n.time() < dt.time(16, 20):
+        return d
+    return next_trading_day(d)
+
+
 def market_open_clock(now: Optional[dt.datetime] = None, extended: bool = False) -> bool:
     n = now or ny_now()
     if n.weekday() >= 5 or n.date() in NYSE_HOLIDAYS:
@@ -1015,10 +1050,16 @@ def _sync_profile_from_file() -> None:
     name = _norm_profile(raw)
     if not name and removed_profile(raw):          # pl. egy régi (v5) parancssor írta be
         name = _migrate_removed(removed_profile(raw), "state/profile.json", write_file=True)
+        d = {"profile": name, "migrated_from": removed_profile(raw)}
         try:
             _PROFILE_MTIME[0] = PROFILE_FILE.stat().st_mtime
         except OSError:
             pass
+    migrated = isinstance(d, dict) and bool(d.get("migrated_from"))
+    if name and migrated and d.get("implicit") and _norm_profile(os.environ.get("IBKR_RISK_PROFILE", "")):
+        name = _norm_profile(os.environ.get("IBKR_RISK_PROFILE", ""))   # mint induláskor: a környezeti változó nyer
+    if name and not migrated:
+        _PROFILE_NOTE[0] = ""                       # a felhasználó (pl. a parancssorban) azóta maga választott
     if name and name != CFG.risk_profile:
         apply_profile(name)
         log.info("kockázati profil átvéve a profilfájlból: %s", name)
@@ -3284,6 +3325,9 @@ def core_note(ctx: dict) -> str:
             + (" - érdemes visszaigazítani a célhoz" if abs(share - CFG.core_frac) > 0.10 else ""))
 
 
+LEGACY_SLEEVE = {"SOXL", "UPRO", "TLT", "TQQQ", "SQQQ", "SPXU", "SOXS"}   # a v5.3 tőkeáttételes profiljainak ETF-jei
+
+
 def exit_suggestions(ctx: dict, rank: pd.DataFrame, reg: dict, uni: Dict[str, str]) -> List[Tuple[str, str]]:
     """Mely pozíciókat zárná a stratégia: negatív lett a 12 havi hozama, kiesett a rangsor első 2×N helyéről (puffer
     a felesleges forgás ellen; a havi forduló napjain az első N helyről), kikerült a dinamikus univerzumból (S&P 500);
@@ -3313,6 +3357,9 @@ def exit_suggestions(ctx: dict, rank: pd.DataFrame, reg: dict, uni: Dict[str, st
                 why.append(f"kiesett a momentum-rangsor első {lim} helyéről" + (" (havi forduló)" if strict else ""))
         elif s in gone and s not in uni and s not in core_symbol_set():
             why.append(f"kikerült az univerzumból (S&P 500; utoljára a {gone[s]}-i listán szerepelt)")
+        elif s in LEGACY_SLEEVE and s not in uni and s not in core_symbol_set():
+            why.append("a v6.0-ban megszűnt tőkeáttételes profil (agressziv_alpha / tokeattetes_mag) része volt - "
+                       "ha nem szándékosan tartod, zárd")
         if why:
             out.append((s, "; ".join(why)))
     return out
@@ -3373,8 +3420,8 @@ def _routine_pdf(reg, rank, proposals, skipped, blockers, ctx, issues, cnt, miss
             B.append(("h", "Zárási javaslatok (a stratégia szabálya szerint)"))
             for k, why in exits:
                 B.append(("li", f"{k}: {why}"))
-    B.append(("p", "Ez a jelentés nem befektetési tanács. A stratégia backtestjei túlélési torzítást tartalmaznak (" +
-                   SURVIVORSHIP_WARNING + ") A vételi döntés és a felelősség a felhasználóé."))
+    B.append(("p", "Ez a jelentés nem befektetési tanács. " + SURVIVORSHIP_WARNING +
+                   " A vételi döntés és a felelősség a felhasználóé."))
     path = OUT_DIR / f"Napi_Jelentes_{ny_today():%Y%m%d}.pdf"
     return build_pdf(path, "IBKR Quant - Napi jelentés", B)
 
@@ -3613,6 +3660,8 @@ def prepare_proposal_order(proposal_no: int) -> str:
     item = next((x for x in d["items"] if int(x["no"]) == int(proposal_no)), None)
     if item is None:
         return f"Nincs {proposal_no}. sorszámú javaslat (van: {', '.join(str(x['no']) for x in d['items'])})."
+    if item.get("kind") not in (None, "feltöltés"):
+        return "Ez a javaslat egy korábbi verzió napi rutinjából származik. Futtasd újra: start_daily_routine."
     sym = item["symbol"]
     ctx = ib_job(lambda ib, ibm: build_context(ib, ibm, sym))
     q = ctx.get("quote") or {}
@@ -4236,10 +4285,19 @@ def _cli_run(cmd: str, args: List[str]) -> str:
                 return "Add meg a javaslat sorszámát, pl.: vetel 1   (a javaslatok: javaslatok)"
             return _cli_confirm_token(prepare_proposal_order(num))
         if cmd == "zaras":
-            if not args:
+            words = " ".join(str(a) for a in args).split()
+            if not words:
                 return "Add meg a papírt, pl.: zaras NVDA   (részben: zaras NVDA 5)"
-            qty = int(args[1]) if len(args) > 1 and str(args[1]).isdigit() else 0
-            return _cli_confirm_token(prepare_close_position(" ".join(args[:1]), qty))
+            qty = 0
+            m = re.fullmatch(r"(\d+)(?:db|darab|kontraktus)?", _cli_ascii(words[-1]))
+            if len(words) > 1 and m and not parse_opt_key(" ".join(words)):
+                qty = int(m.group(1))
+                words = words[:-1]
+            key = " ".join(words)
+            if len(words) > 1 and not parse_opt_key(key):
+                return (f"Nem értem: {' '.join(args)}. Részvény: zaras NVDA [darab]; opció a pozíció teljes nevével, "
+                        "ahogy a statusz mutatja: zaras NVDA 2026-11-20 150C [kontraktus]")
+            return _cli_confirm_token(prepare_close_position(key, qty))
         if cmd == "profil":
             if not args:
                 return show_risk_profile()
@@ -4305,7 +4363,8 @@ def _cli_menu() -> int:
                     continue
                 args = [n]
             elif cmd == "zaras":
-                t = (_cli_input("Melyik pozíciót zárjam? (pl. NVDA, Enter = mégse): ") or "").strip()
+                t = (_cli_input("Melyik pozíciót zárjam? (pl. NVDA, NVDA 5 vagy NVDA 2026-11-20 150C; Enter = mégse): ")
+                     or "").strip()
                 if not t:
                     continue
                 args = [t]
