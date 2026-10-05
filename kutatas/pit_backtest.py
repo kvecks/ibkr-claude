@@ -24,6 +24,7 @@ import tempfile
 import time
 import zlib
 from pathlib import Path
+from typing import Tuple
 
 import numpy as np
 import pandas as pd
@@ -33,9 +34,38 @@ sys.path.insert(0, str(HERE))
 import pit_adat  # noqa: E402
 
 os.environ.setdefault("IBKR_OUT_DIR", str(Path(tempfile.gettempdir()) / "ibkr_research"))
-_spec = importlib.util.spec_from_file_location("srv", HERE.parent / "ibkr_mcp_v5.py")
-srv = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(srv)
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# A kutatási motor a v5.3-as szerver archív másolatából dolgozik (kutatas/archiv/ibkr_mcp_v53.py): abban megvan minden
+# profil (a v6.0-ban kivettek is), a backtest-kapu, az ATR-stop és a Monte Carlo / Kelly. A megmaradt profilok (mag,
+# momentum, lendulet) szabályai és limitjei a v6.0 szerverével azonosak - ezt a check_live_profiles() ellenőrzi.
+srv = _load("srv_v53", HERE / "archiv" / "ibkr_mcp_v53.py")
+_live = None
+
+
+def live_server():
+    """A mai szerver (ibkr_mcp_v5.py) - csak az összevetéshez töltődik be."""
+    global _live
+    if _live is None:
+        _live = _load("srv_live", HERE.parent / "ibkr_mcp_v5.py")
+    return _live
+
+
+def check_live_profiles() -> None:
+    """A szimulált profilok limitjei egyezzenek a mai szerverével (különben a kutatás mást mérne, mint ami fut)."""
+    lv = live_server()
+    for name in lv.PROFILE_NAMES:
+        a, b = srv.profile_cfg(name), lv.profile_cfg(name)
+        for k in lv.RISK_PROFILES[name]:
+            if getattr(a, k) != getattr(b, k):
+                raise AssertionError(f"{name}.{k}: kutatás {getattr(a, k)!r} != szerver {getattr(b, k)!r}")
 
 BEARS = {  # S&P 500 csúcs -> mélypont (záróárak)
     "2000-02 dotcom": ("2000-03-24", "2002-10-09"),
@@ -116,7 +146,8 @@ class Opts:
     mc_sims: int = 1000
     sector_limit: bool = True
     corr_limit: bool = True
-    entry_pool: str = "3N"                 # 3N: mint a napi rutin (a rangsor első 3N helyéről vesz); lim: csak a tartási
+    entry_pool: str = "lim"                # lim (v6.0, mint a napi rutin): csak a tartási határon belülről vesz (forduló napján
+                                           # top-N, egyébként top-2N); 3N: a v5.3-ig használt top-3N vételi kör
                                            # határon belülről (top-N a forduló napjain, egyébként top-2N)
 
 
@@ -217,7 +248,6 @@ class Sim:
         npos_curve = np.full(len(dates), np.nan)
         trades = []
         fees = 0.0
-        last_reb_month = None
         for t in range(t0, t1 + 1):
             # 1) napon belüli stopok (a belépés napja után)
             keep = []
@@ -444,27 +474,46 @@ def run_profile(P: Panel, profile: str, o: Opts, **over):
 
 def fmt_table(rows) -> str:
     df = pd.DataFrame(rows).set_index("változat")
-    pct = [c for c in df.columns if c not in ("Sharpe", "Calmar", "x")]
+    pct = [c for c in df.columns if c not in ("Sharpe", "Calmar", "x", "zárás/év")]
     out = df.copy()
     for c in df.columns:
         if c in pct:
             out[c] = df[c].map(lambda v: f"{v * 100:+.1f}%" if pd.notna(v) else "n/a")
         elif c == "x":
             out[c] = df[c].map(lambda v: f"{v:.1f}x")
+        elif c == "zárás/év":
+            out[c] = df[c].map(lambda v: f"{v:.0f}" if pd.notna(v) else "n/a")
         else:
             out[c] = df[c].map(lambda v: f"{v:.2f}")
     return out.to_string()
 
 
+def churn(trades) -> Tuple[float, int]:
+    """A zárások hány %-a történt a vétel utáni 4 naptári napon belül, és hány zárás volt összesen."""
+    last, n, fast = {}, 0, 0
+    for d, s, k, _ in trades:
+        if k in ("BUY", "HALF"):
+            last[s] = d
+        elif k in ("EXIT", "STOP") and s in last:
+            n += 1
+            fast += (d - last[s]).days <= 4
+    return fast / max(n, 1), n
+
+
 if __name__ == "__main__":
     P = Panel(sys.argv[1] if len(sys.argv) > 1 else None)
+    check_live_profiles()
     rows = []
     o = Opts()
     for k, s in bench_curves(P, o.start).items():
         rows.append(summarize(k, s))
-    for prof in ("momentum", "lendulet", "mag"):
+    for prof in ("mag", "momentum", "lendulet"):
         for uni in ("pit", "current", "static49"):
-            r = run_profile(P, prof, dataclasses.replace(o, universe=uni))
-            rows.append(summarize(f"{prof} / {uni}", r["equity"]))
-            print(f"{prof}/{uni}: {r['secs']:.0f} mp", file=sys.stderr)
+            for pool in ("lim", "3N"):
+                r = run_profile(P, prof, dataclasses.replace(o, universe=uni, entry_pool=pool))
+                row = summarize(f"{prof} / {uni} / {'tartási határ' if pool == 'lim' else 'top-3N (v5.3)'}", r["equity"])
+                row["gyors zárás"], n = churn(r["trades"])
+                row["zárás/év"] = n / max(1e-9, (r["equity"].index[-1] - r["equity"].index[0]).days / 365.25)
+                rows.append(row)
+                print(f"{prof}/{uni}/{pool}: {r['secs']:.0f} mp", file=sys.stderr)
     print(fmt_table(rows))

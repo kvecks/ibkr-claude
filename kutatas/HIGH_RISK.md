@@ -116,3 +116,31 @@ Válságokban (a csúcstól a mélypontig):
   ETP-k léteznek (pl. 3USL, QQQ3), de a szerver jelenleg csak USD-ben jegyzett amerikai papírt kezel.
 - **Megbízáslimit:** az `IBKR_MAX_ORDER_VALUE_USD` alapból 10 000 USD. Nagyobb számlán ezt emelni kell, különben az
   ETF-vételt ez korlátozza.
+
+## Miért vettük ki a profilokat a v6.0-ban?
+
+A v6.0-ban az `agressziv_alpha` és a `tokeattetes_mag` profil is kikerült a szerverből. A kutatási szkriptek
+(`hr_*.py`) archívként megmaradtak, és a `kutatas/archiv/ibkr_mcp_v53.py` (a v5.3-as szerver másolata) révén ma is
+futnak.
+
+**Független stressztesztből származó számok.** Szintetikus 3x S&P 500, ugyanazokkal a szabályokkal, az S&P 500
+adataival 1928-tól. A modell 1997–2026-ra kalibrálva évi 19,6%-ot és −50,4%-os legnagyobb visszaesést adott; ez
+egyezik a mi 20,3% / −50,3%-unkkal (a tiszta 3x S&P rész, vol-fékkel).
+
+- **`tokeattetes_mag`-szerű keverék (70% 3x + 30% S&P):**
+  - 1929–2026: évi 14,7%, de a legnagyobb visszaesés **−85%** (1937–42).
+  - 1987. augusztus–december: **−64%**, ebből 1987. október 19-én egyetlen nap alatt **−46%**. A volatilitás-fék egy
+    nappal később jelzett, vagyis a legnagyobb esés előtt nem véd.
+  - Kisebb tőkeáttétellel sem biztonságos: 70% 2x esetén −72%, 50% 3x esetén −78%.
+- **`agressziv_alpha` félvezető-része** (9 papíros kosár, 3x): 2000–02-ben **−94%**. Az 50/50 keverék legnagyobb
+  visszaesése −72%, 2020-ban egy hónap alatt −60%.
+- **Mindkét profil amerikai ETF-eket használt** (SOXL, UPRO, TLT). Ezek EU-s lakossági számlán (PRIIPs) nem vehetők
+  meg, így a profilok élesben nem is lettek volna használhatók.
+
+**Következtetés:**
+- A mi 1997–2026-os adatsorunk két olyan eseményt nem tartalmaz, amely a 3x-os konstrukciót gyakorlatilag
+  lenullázza: az 1929–42-es sorozatot és az 1987-es egynapos összeomlást.
+- A napi újrasúlyozású 3x ETF-nél egyetlen −33%-os index-nap elég a teljes tőkeáttételes rész elvesztéséhez, és ez
+  ellen sem a heti trendjel, sem a napi vol-fék nem véd.
+- A hozamtöbblet (évi +2…6 pont a `lendulet`-hez képest) nem éri meg ezt a farokkockázatot.
+
