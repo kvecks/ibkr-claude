@@ -122,10 +122,10 @@ def make_env(load_server):
     Az idő: a megadott nap 10:30 New York-i idő szerint (nyitott piac); az adat az előző munkanapig tart."""
 
     def _make(profile="lendulet", day=dt.date(2026, 10, 14), spy="bika", equity=20_000.0, env=None,
-              hour=dt.time(10, 30), **kw):
+              hour=dt.time(10, 30), days=820, **kw):
         srv = load_server(env={"IBKR_RISK_PROFILE": profile, **(env or {})})
         now = dt.datetime.combine(day, hour)
-        data = szintetikus.market(srv.FALLBACK_UNIVERSE, szintetikus.prev_business_day(day), spy=spy)
+        data = szintetikus.market(srv.FALLBACK_UNIVERSE, szintetikus.prev_business_day(day), spy=spy, days=days)
         prices = {s: szintetikus.last_close(data, s) for s in data}
         ib = fake_ib.FakeIB(equity=equity, prices=prices, today=day, **kw)
         install_fake(srv, ib, now)

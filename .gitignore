@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 kutatas/adat/
 .pytest_cache/
+kutatas/kronos_cache/*_veletlen/

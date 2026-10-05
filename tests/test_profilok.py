@@ -102,9 +102,9 @@ def test_regi_parancssor_irta_be_a_kivett_profilt(load_server):
     assert srv.CFG.risk_profile == "mag" and "tokeattetes_mag" in srv._PROFILE_NOTE[0]
 
 
-def test_csak_harom_profil_van(load_server):
+def test_csak_a_megmaradt_profilok_vannak(load_server):
     srv = load_server()
-    assert set(srv.RISK_PROFILES) == {"mag", "momentum", "lendulet"} == set(srv.PROFILE_NAMES)
+    assert set(srv.RISK_PROFILES) == {"mag", "momentum", "lendulet", "kronos"} == set(srv.PROFILE_NAMES)
     assert srv.DEFAULT_PROFILE == "mag"
     for p in srv.PROFILE_NAMES:
         c = srv.profile_cfg(p)

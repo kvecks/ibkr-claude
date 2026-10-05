@@ -17,14 +17,15 @@ MEGMARADT = {"status", "check_balance", "get_stock_price", "market_news", "start
              "daily_routine_status", "prepare_proposal_order", "prepare_order", "prepare_close_position",
              "confirm_order", "order_status", "cancel_order", "reconcile", "activate_kill_switch",
              "deactivate_kill_switch", "set_risk_profile", "show_risk_profile", "run_backtest", "generate_pdf_report",
-             "calculate_position_size", "parancsok"}
+             "calculate_position_size", "parancsok", "kronos_elorejelzes", "kronos_rangsor"}
 KIVETT = {"opportunity_scan", "option_ideas", "prepare_option_order", "prepare_option_auto", "find_mispricing",
           "analyze_upside_for_tickers", "scan_market", "run_monte_carlo"}
 
 # Indító: letiltja az opcionális csomagokat és a külső hálózatot, majd a szervert __main__-ként futtatja.
 BOOT = textwrap.dedent("""
     import importlib.abc, runpy, socket, sys
-    BLOCK = {"ib_async", "ib_insync", "yfinance", "reportlab", "matplotlib", "lxml", "html5lib", "bs4", "tzdata"}
+    BLOCK = {"ib_async", "ib_insync", "yfinance", "reportlab", "matplotlib", "lxml", "html5lib", "bs4", "tzdata",
+             "torch", "einops", "huggingface_hub", "safetensors"}
     class _Blocker(importlib.abc.MetaPathFinder):
         def find_spec(self, name, path, target=None):
             if name.split(".")[0] in BLOCK:
@@ -111,7 +112,7 @@ def test_mcp_szerver_opcionalis_csomagok_nelkul(mcp_proc, tmp_path):
     m = mcp_proc
     init = m.send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                  "clientInfo": {"name": "teszt", "version": "1"}})
-    assert "v6.0" in (init.get("instructions") or "")
+    assert "v6.1" in (init.get("instructions") or "")
     m.send("notifications/initialized", notify=True)
     names = {t["name"] for t in m.send("tools/list")["tools"]}
     assert names == MEGMARADT
@@ -125,7 +126,7 @@ def test_mcp_szerver_opcionalis_csomagok_nelkul(mcp_proc, tmp_path):
     assert "hibával állt le" in rut and "Hiányzó csomag" in rut, rut
     m.close()
     assert m.p.returncode == 0, "".join(m.err[-30:])
-    assert any("IBKR Quant MCP v6.0 indul" in line for line in m.err)
+    assert any("IBKR Quant MCP v6.1 indul" in line for line in m.err)
 
 
 def test_parancssor_opcionalis_csomagok_nelkul(tmp_path):
