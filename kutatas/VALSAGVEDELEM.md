@@ -14,7 +14,9 @@
   - Az állapotot mindig a teljes elérhető előzmény végigjátszásából számolja, BENT kezdőállapotból, csak lezárt
     gyertyákkal.
 - **KINT alatt:**
-  - minden momentum-pozíció zárul a következő kereskedési nap záróárán;
+  - minden momentum-pozíció zárul a következő kereskedési nap záróárán. Momentum-pozíció az univerzum (S&P 500)
+    tagja, onnan kikerült tagja, vagy a megszűnt tőkeáttételes profilok ETF-je; a kézzel tartott egyéb papírokhoz
+    (pl. GLD, VOO) és az ETF-maghoz a szabály nem nyúl;
   - új vétel és feltöltés tilos;
   - a függő vételi megbízások törlődnek;
   - a `mag` profil kézzel kezelt ETF-magjához nem nyúl, de nem is javasolja a visszatöltését.
@@ -50,6 +52,12 @@ A megadott elvárt értékek a v5.3-as top-3N vételi körrel készültek. Azzal
 | mag | 15,1% / −52,5% | **15,9% / −35,3%** | 11,4% → 14,4% | 18,8% → 17,4% |
 
 Az eltérés a megadott számoktól mindenhol 0,5 pont alatt van; a v6.x-es vételi kör csak a kiinduló értékeket változtatja.
+
+**A mag ETF-magja KINT alatt:** a fenti `mag`-sorokban a kutatási motor KINT alatt is visszaigazítja a SPY-magot, ha
+10 pontnál többel eltér a céltól (a megadott elvárt számok így készültek). Az élő szerver KINT alatt nem javasolja a
+mag visszatöltését. Így modellezve a különbség kicsi:
+- v5.3-as vételi kör: 15,4% / −36,1%;
+- v6.x-es vételi kör: 16,0% / −34,2%.
 
 ## Válságablakok (lendulet, a csúcstól a mélypontig mért ablakok hozama, alap → válságvédelemmel)
 

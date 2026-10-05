@@ -40,7 +40,11 @@ a LOC típust nem fogadja el, a bot 15:45-kor piacképes limittel küldi újra.
   - állapotváltáskor azonnali üzenet: mi történt (SPY, SMA200, arány), mit csinál a bot és melyik záróáron, és mi
     kell a visszatéréshez;
   - a napi összefoglalóban egy sor, pl. „Piaci szabály: BENT - a kiszállásig még 4,1% esés kell”;
-  - szintén a napi összefoglalóban: a számla hozama az indulás óta, a SPY-hoz mérve.
+  - szintén a napi összefoglalóban: a számla hozama az indulás óta, a SPY árfolyamához mérve (osztalék nélkül). Az
+    alap az első valódi futás napja; új alaphoz (pl. a paper számla visszaállítása után) töröld a `"start"` kulcsot a
+    `bot/naplo/allapot.json` fájlból.
+- **Hatókör:** KINT alatt csak a stratégia papírjait adja el. A kézzel tartott egyéb papírokhoz (pl. GLD, VOO) és
+  az ETF-maghoz nem nyúl.
 - **Vészfék (kill switch):**
   - bekapcsoláskor azonnali üzenet;
   - amíg aktív, naponta emlékeztető: visszaesés a csúcstól, a piaci szabály állapota, hány napja aktív, és a

@@ -366,7 +366,88 @@ def test_bot_napi_sor_es_hozam_spyhoz(load_server, tmp_path):
     days = [str(d.date()) for d in data["SPY"].index[-6:-3]]
     run.day(data, days[0])
     assert "Piaci szabály: BENT - a kiszállásig még" in run.sent.msgs[-1]
-    assert "Hozam az indulás" in run.sent.msgs[-1] and "SPY:" in run.sent.msgs[-1]
+    assert "Hozam az indulás" in run.sent.msgs[-1] and "SPY (árfolyam):" in run.sent.msgs[-1]
     run.ib.equity = 21_000.0
     run.day(data, days[2])
     assert f"Hozam az indulás ({days[0]}) óta: +5,0%" in run.sent.msgs[-1]
+
+
+# ---------------- a független átnézés nyomán
+
+def test_kint_csak_a_strategia_papirjait_zarja(valsag_env):
+    """KINT alatt a kézzel tartott, nem stratégiai papírokhoz (GLD, SPY, VOO) és az ETF-maghoz nem nyúl."""
+    e = valsag_env()
+    for s, px in (("GLD", 200.0), ("SPY", 500.0), ("VOO", 450.0)):
+        e.ib.prices.setdefault(s, px)
+        e.ib.add_position(s, 3, avg_cost=e.ib.prices[s])
+    e.ib.add_position("NVDA", 5, avg_cost=e.px("NVDA"))
+    e.ib.add_stop("NVDA", 5, round(e.px("NVDA") * 0.55, 2))
+    txt = e.srv.run_daily_routine()
+    assert "- NVDA: piaci kiszállás" in txt
+    for s in ("GLD", "SPY", "VOO"):
+        assert f"- {s}:" not in txt
+
+
+def test_kint_mag_nelkul_sem_javasol_vasarlast(valsag_env):
+    e = valsag_env("mag")
+    txt = e.srv.run_daily_routine()
+    assert "nem javaslom a megvételét" in txt and "kézzel vedd meg" not in txt
+
+
+def test_regebbi_adat_nem_irja_felul_az_allapotot(valsag_env):
+    e = valsag_env()
+    srv = e.srv
+    m = srv.market_exit_state()                                        # D: KINT
+    assert m["out"]
+    old = {s: df.iloc[:-1] for s, df in e.data.items()}
+    old["SPY"] = old["SPY"].copy()
+    old["SPY"].iloc[-70:, old["SPY"].columns.get_loc("close")] *= 1.3  # D-1 adatsor, amely szerint BENT
+    m_old = srv.market_exit_state(old)
+    assert not m_old["out"]
+    saved = json.loads(srv.MARKET_EXIT_FILE.read_text(encoding="utf-8"))
+    assert saved["out"] is True and saved["asof"] == m["asof"]
+    assert sum("MARKET_EXIT_OFF" in r for r in open(srv.JOURNAL_FILE, encoding="utf-8")) == 0
+
+
+def test_bot_futas_kozben_bekapcsolt_veszfek_meg_aznap_jelez(load_server, tmp_path):
+    run = CrisisRun(load_server, tmp_path)
+    data = crisis_data(run.srv.FALLBACK_UNIVERSE, pd.Timestamp("2019-11-15"))
+    orig = run.ib.placeOrder
+
+    def place(c, o):                                                   # a vételek közben a számla -55%
+        run.ib.equity = 9_000.0
+        return orig(c, o)
+    run.ib.placeOrder = place
+    run.day(data, str(data["SPY"].index[-2].date()))
+    assert run.srv.kill_active()
+    assert any("VÉSZFÉK BEKAPCSOLT" in m for m in run.sent.msgs)
+
+
+def test_bot_sikertelen_telegram_eseten_masnap_ujrakuldi(load_server, tmp_path):
+    nxt = lambda d: str(SPY.index[SPY.index.get_loc(pd.Timestamp(d)) + 1].date())   # noqa: E731
+    data = crisis_data(load_server().FALLBACK_UNIVERSE, SPY.index[SPY.index.get_loc(pd.Timestamp("2020-03-20"))])
+    run = CrisisRun(load_server, tmp_path)
+    run.day(data, "2020-03-09")
+    fails = {"n": 0}
+
+    def flaky(token, method, d):
+        if "PIACI KISZÁLLÁS" in d["text"] and fails["n"] == 0:
+            fails["n"] += 1
+            return {"ok": False, "description": "teszt-hiba"}
+        return run.sent(token, method, d)
+    run.tg.sender = flaky
+    run.day(data, nxt("2020-03-09"))
+    assert not any(m.startswith("🔴 PIACI KISZÁLLÁS") for m in run.sent.msgs)   # (az összefoglalóban benne van)
+    run.day(data, nxt(nxt("2020-03-09")))
+    assert any(m.startswith("🔴 PIACI KISZÁLLÁS") for m in run.sent.msgs)       # a következő futás újraküldte
+
+
+def test_bot_uj_kint_szakasz_ket_futas_kozott(load_server, tmp_path):
+    """OUT -> IN -> OUT két futás között (pl. szünet): az új KINT-szakaszról is jön üzenet."""
+    run = CrisisRun(load_server, tmp_path)
+    data = crisis_data(run.srv.FALLBACK_UNIVERSE, pd.Timestamp("2022-05-20"))
+    (tmp_path / "naplo").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "naplo" / "allapot.json").write_text(json.dumps(
+        {"market": {"out": True, "since": "2022-03-07", "asof": "2022-03-17"}}), encoding="utf-8")
+    run.day(data, "2022-05-02")                                        # 03-18 BE, 04-26 KI: új szakasz
+    assert any("PIACI KISZÁLLÁS" in m for m in run.sent.msgs)

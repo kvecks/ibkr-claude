@@ -204,6 +204,7 @@ class Bot:
         self._fills: Optional[List[dict]] = None
         self.mem: dict = {}
         self.perf = None
+        self._kill_noticed = False
         self.sent_refs: set = set()        # a ma már beküldött azonosítók (újraindítás után is: naplo/<nap>.json)
         self.brake_alerted = False
 
@@ -674,7 +675,8 @@ class Bot:
                     self.items.append(Item("VÉTEL", p["symbol"], status="kihagyva", why="adatprobléma"))
             self.run_fallback()
             mkt = plan.get("market") or {}
-            if mkt.get("out") and not self.dry and not self.stopped():
+            if (mkt.get("out") and not self.dry and not self.stopped()
+                    and any(o["action"] == "BUY" for o in ctx["orders"])):
                 done, foreign = self.job(srv.cancel_buy_orders)     # KINT: a függő vételi megbízások törlése
                 if done or foreign:
                     self.notes.append("piaci kiszállás - függő vételek törölve: " + "; ".join(done)
@@ -701,6 +703,8 @@ class Bot:
             self.write_csv()
         except OSError as e:                         # pl. a donesek.csv nyitva van az Excelben
             self.notes.append(f"a döntési tábla (donesek.csv) nem írható: {e}")
+        if self.ctx_end is not None:
+            self.kill_notice(self.ctx_end, plan)     # a futás közben bekapcsolt vészfék is még ma jelez
         self.tg.send(self.summary())
         self.save_mem(self.mem)
         return 0
@@ -729,36 +733,52 @@ class Bot:
             self.alert(f"a piaci szabály állapota ISMERETLEN ({m.get('warn')}): ma nincs vétel és nincs kényszereladás")
             return
         prev = self.mem.get("market") or {}
-        self.mem["market"] = {"out": m["out"], "since": m["since"], "asof": m["asof"]}
+        cur = {"out": m["out"], "since": m["since"], "asof": m["asof"]}
         if prev.get("out") is None and not m["out"]:
+            self.mem["market"] = cur
             return                                   # első futás, BENT: nincs mit jelezni
-        if prev.get("out") == m["out"]:
-            return
+        if prev.get("out") == m["out"] and prev.get("since") == m["since"]:
+            self.mem["market"] = cur
+            return                                   # (out, since) változott: új szakasz, a két futás között is
+        c = self.srv.CFG
+        uni = plan.get("uni") or {}
+        gone = self.srv.universe_dropouts()
         held = sorted({p["symbol"] for p in plan["ctx"]["positions"].values()
-                       if p.get("sec", "STK") == "STK" and p["qty"] > 0 and p["symbol"] not in self.srv.core_symbol_set()})
+                       if p.get("sec", "STK") == "STK" and p["qty"] > 0
+                       and self.srv.is_momentum_position(p["symbol"], uni, gone)})
         head = (f"SPY {m['spy']:.2f}, SMA200 {m['sma200']:.2f}, arány {m['ratio']:.3f} ({m['asof']} záró)")
+        would = "PRÓBAÜZEM - ma semmit nem küld be, élesben " if (self.dry or self.stopped()) else ""
         if m["out"]:
-            txt = (f"🔴 PIACI KISZÁLLÁS ({self.day}): a SPY 5%-nál mélyebben az SMA200 alá zárt - {head}.\n"
-                   f"A bot ma ({self.day}) a záróáron (LOC) minden momentum-pozíciót elad"
+            txt = (f"🔴 PIACI KISZÁLLÁS ({self.day}): a SPY {(1 - c.market_exit_below) * 100:.0f}%-nál mélyebben az "
+                   f"SMA200 alá zárt - {head}.\n"
+                   f"A bot {would}ma ({self.day}) a záróáron (LOC) minden momentum-pozíciót elad"
                    + (f": {', '.join(held)}" if held else " (nincs nyitott momentum-pozíció)")
-                   + ", a függő vételeket törli, és KINT alatt nem vesz. Az ETF-maghoz nem nyúl.\n"
-                   f"Visszatérés: ha a SPY az SMA200 fölé zár (ma ehhez kb. {self.pct(m['to_reentry'])} emelkedés kell).")
+                   + ", a függő vételeket törli, és KINT alatt nem vesz. Az ETF-maghoz és a kézzel tartott egyéb "
+                   "papírokhoz nem nyúl.\n"
+                   f"Visszatérés: ha a SPY {c.market_exit_above:.2f} x SMA200 fölé zár (ma ehhez kb. "
+                   f"{self.pct(m['to_reentry'])} emelkedés kell).")
         else:
-            txt = (f"🟢 PIACI VISSZATÉRÉS ({self.day}): a SPY az SMA200 fölé zárt - {head}.\n"
-                   f"A bot ma ({self.day}) a záróáron (LOC) újra vesz a momentum-rangsor elejéről, a szokásos méretezéssel.\n"
-                   f"Újabb kiszállás: ha a SPY {self.srv.CFG.market_exit_below:.2f} x SMA200 alá zár (ma ehhez kb. "
+            txt = (f"🟢 PIACI VISSZATÉRÉS ({self.day}): a SPY {c.market_exit_above:.2f} x SMA200 fölé zárt - {head}.\n"
+                   f"A bot {would}ma ({self.day}) a záróáron (LOC) újra vesz a momentum-rangsor elejéről, a szokásos "
+                   "méretezéssel.\n"
+                   f"Újabb kiszállás: ha a SPY {c.market_exit_below:.2f} x SMA200 alá zár (ma ehhez kb. "
                    f"{self.pct(m['to_exit'])} esés kell).")
         self.alerts.append(txt.split("\n")[0])
         log.warning("%s", txt.replace("\n", " | "))
-        self.tg.send(txt)
+        if self.tg.send(txt) or not self.tg.ok:
+            self.mem["market"] = cur                 # ha nem ment el, a következő futás újra küldi
 
     def kill_notice(self, ctx: dict, plan: dict) -> None:
-        """Vészfék: bekapcsoláskor azonnali üzenet, amíg aktív, naponta emlékeztető. A bot SOHA nem kapcsolja ki."""
+        """Vészfék: bekapcsoláskor azonnali üzenet, amíg aktív, naponta emlékeztető. A bot SOHA nem kapcsolja ki.
+        A futás végén újra hívódik (a vészfék a futás közben is bekapcsolhat, pl. egy vétel ellenőrzésekor)."""
+        if self._kill_noticed:
+            return
         was = bool(self.mem.get("kill"))
         on = bool(ctx.get("kill"))
-        self.mem["kill"] = on
         if not on:
+            self.mem["kill"] = False
             return
+        self._kill_noticed = True
         rk = ctx.get("risk") or {}
         since, days = "", None
         try:
@@ -777,10 +797,12 @@ class Bot:
             txt = f"⛔ Emlékeztető: a VÉSZFÉK aktív.\n{body}\n{KILL_REMINDER}"
         self.alerts.append(txt.split("\n")[0])
         log.warning("%s", txt.replace("\n", " | "))
-        self.tg.send(txt)
+        if self.tg.send(txt) or not self.tg.ok:
+            self.mem["kill"] = True                  # ha a bekapcsolási üzenet nem ment el, holnap újra próbálja
 
     def performance(self) -> None:
-        """A számla hozama az indulás óta, a SPY-hoz mérve (az első valódi futás az alap)."""
+        """A számla hozama az indulás óta, a SPY árfolyamához mérve (osztalék nélkül; az első valódi futás az alap -
+        új alaphoz töröld a "start" kulcsot a bot/naplo/allapot.json-ból, pl. a paper számla visszaállítása után)."""
         ctx = self.ctx_end or {}
         eq = (ctx.get("acct") or {}).get("equity_usd")
         spy = (ctx.get("quote") or {}).get("last") or (ctx.get("quote") or {}).get("close")
@@ -933,7 +955,7 @@ class Bot:
             L.append(self.market_line())
         perf = getattr(self, "perf", None)
         if perf:
-            L.append(f"Hozam az indulás ({perf[0]}) óta: {self.pct(perf[1], 1, True)} | SPY: {self.pct(perf[2], 1, True)} "
+            L.append(f"Hozam az indulás ({perf[0]}) óta: {self.pct(perf[1], 1, True)} | SPY (árfolyam): {self.pct(perf[2], 1, True)} "
                      f"| különbség: {(perf[1] - perf[2]) * 100:+.1f} pont".replace(".", ","))
         for n in self.notes:
             L.append(f"Megjegyzés: {n}")

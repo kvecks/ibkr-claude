@@ -52,8 +52,8 @@ def transitions(dates, off) -> List[Tuple[str, str]]:
     return out
 
 
-def run(P, profile: str, start: str, end: str = "", off=None, pool: str = "lim"):
-    o = pb.Opts(start=start, end=end, off=off, entry_pool=pool)
+def run(P, profile: str, start: str, end: str = "", off=None, pool: str = "lim", core_hold: bool = False):
+    o = pb.Opts(start=start, end=end, off=off, entry_pool=pool, off_core_hold=core_hold)
     return pb.run_profile(P, profile, o)
 
 
@@ -87,6 +87,12 @@ def main():
                     row[k2] = pb.metrics(eq.loc[x:y])["CAGR"]
                 rows.append(row)
             print(f"{pool}/{prof} kész ({time.time() - t0:.0f} mp)", file=sys.stderr)
+    for pool in ("3N", "lim"):                 # a mag ETF-magja KINT alatt nem igazodik vissza (mint az élő szerver)
+        eq = run(P, "mag", start, off=off, pool=pool, core_hold=True)["equity"]
+        row = pb.summarize(f"mag / {pool} / + válságvédelem, mag KINT alatt nem igazítva", eq)
+        for k2, (x, y) in (("1997-2011", ("1997-01-02", "2011-12-31")), ("2012-2026", ("2012-01-01", "2026-12-31"))):
+            row[k2] = pb.metrics(eq.loc[x:y])["CAGR"]
+        rows.append(row)
     print(pb.fmt_table(rows))
     print("\nÉvenkénti különbség (lendulet, lim: válságvédelem - alap, százalékpont):")
     ya, yb = yearly(curves[("lim", "lendulet", "alap")]), yearly(curves[("lim", "lendulet", "+ válságvédelem")])

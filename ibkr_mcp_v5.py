@@ -140,8 +140,9 @@ SERVER_INSTRUCTIONS = (
     "„rutin” = start_daily_routine; „javaslatok” = daily_routine_status; „vétel 1” = prepare_proposal_order(1); "
     "„zárás NVDA” = prepare_close_position('NVDA'); „profil lendület” = set_risk_profile('lendulet', jelszó); "
     "„backtest 24” = run_backtest(24); „státusz” = status; „vészfék” = activate_kill_switch; „kronos NVDA” = "
-    "kronos_elorejelzes('NVDA'); „kronos rangsor” = kronos_rangsor. Piaci szabály: ha a SPY 5%-nál mélyebben az "
-    "SMA200 alá zár (KINT), minden momentum-pozícióra zárási javaslat jön, és vétel nincs, amíg a SPY az SMA200 fölé "
+    "kronos_elorejelzes('NVDA'); „kronos rangsor” = kronos_rangsor. Piaci szabály: ha a SPY mélyen (alapból 5%-nál "
+    "mélyebben) az SMA200 alá zár (KINT), minden momentum-pozícióra zárási javaslat jön, és vétel nincs, amíg a SPY "
+    "az SMA200 fölé "
     "nem zár; a status és a napi rutin kiírja az állapotot. A Kronos-eszközök és a 'kronos' profil backtestje "
     "hosszan futhat: ha „Fut” választ adnak, pár perc múlva ugyanazzal a hívással kérdezd le. A napi rutin csak "
     "javasol, nem vásárol. A confirm_order token nélkül a legutóbb előkészített megbízásra vonatkozik. Ha a "
@@ -1992,9 +1993,8 @@ def market_exit_state(data: Optional[Dict[str, pd.DataFrame]] = None, record: bo
         return out
     df = (data or {}).get(BENCH)
     if df is None:
-        try:
-            d2, _ = load_prices([BENCH], use_ib=False)    # gyorsítótár / Yahoo - IB-hívás nélkül (a munkaszálon is)
-            df = d2.get(BENCH)
+        try:                                       # csak a gyorsítótárból (az IB-munkaszálon se legyen letöltés);
+            df = load_cached(BENCH)                # a vételi utak előtte _warm_spy()-jal töltik
         except Exception as e:
             out["warn"] = f"a SPY-adat nem tölthető be ({type(e).__name__})"
     if df is None or not len(df):
@@ -2044,7 +2044,8 @@ def market_exit_text(m: dict, c: Optional["Config"] = None) -> str:
         return m.get("text") or "Piaci szabály (2. lépcső): ISMERETLEN"
     tail = f"(SPY {m['spy']:.2f}, SMA200 {m['sma200']:.2f}, arány {m['ratio']:.3f}; {m['asof']} záró)"
     if m["out"]:
-        return (f"Piaci szabály: KINT {m['since']} óta - a visszatéréshez a SPY-nak az SMA200 fölé kell zárnia, ehhez "
+        return (f"Piaci szabály: KINT {m['since']} óta - a visszatéréshez a SPY-nak {c.market_exit_above:.2f} x SMA200 "
+                f"fölé kell zárnia, ehhez "
                 f"kb. {m['to_reentry'] * 100:.1f}% emelkedés kell {tail}")
     return (f"Piaci szabály: BENT - a kiszállásig (SPY < {c.market_exit_below:.2f} x SMA200) még kb. "
             f"{m['to_exit'] * 100:.1f}% esés kell {tail}")
@@ -2064,6 +2065,8 @@ def _market_exit_record(m: dict) -> str:
                     warn = (f"a state/market_exit.json szerint {old['asof']}-én {'KINT' if old['out'] else 'BENT'} volt, "
                             f"a végigjátszás szerint {'KINT' if replay else 'BENT'} - a végigjátszást követem")
                     log.warning("piaci szabály: %s", warn)
+            if old.get("asof") and str(m["asof"]) < str(old["asof"]):
+                return warn                          # régebbi adat (pl. 16:20 előtti gyorsítótár): nem írja felül
             if old.get("out") is None or bool(old.get("out")) != m["out"]:
                 if old.get("out") is not None or m["out"]:
                     journal("MARKET_EXIT_ON" if m["out"] else "MARKET_EXIT_OFF", since=m["since"], spy=m["spy"],
@@ -3274,7 +3277,8 @@ def _backtest_text(r: dict, src_note: str, eq_src: str) -> str:
           "- Félméret-mód: védekező rezsimben az új pozíció fél méretű, a megtartott változatlan; a rezsim javulásakor a "
           "szimuláció a következő fordulón teljes méretre tölti fel (élesben ezt a napi rutin javasolja).",
           "- Vételi kör: csak a tartási határon belülről (a havi forduló napjain top-N, egyébként top-2N), mint a napi rutin.",
-          ("- Piaci szabály (2. lépcső): ha a SPY 0,95 x SMA200 alá zár, a pozíciók a következő záróáron zárulnak, és "
+          (f"- Piaci szabály (2. lépcső): ha a SPY {CFG.market_exit_below:.2f} x SMA200 alá zár, a pozíciók a következő "
+           "záróáron zárulnak, és "
            f"KINT alatt nincs vétel ({sum(1 for p in r['periods'] if p.get('market_out'))} hónap volt KINT, "
            f"{sum(1 for p in r['periods'] if p.get('market_exit_day'))} hónapban hónap közben szállt ki). Egyszerűsítés: "
            "a visszatérés a következő havi fordulón történik (élesben a BENT jelzés utáni napi rutin már vesz)."
@@ -3874,11 +3878,10 @@ def run_daily_routine(progress=lambda m: None) -> str:
     kr_fc, kr_note, kr_used = P["kr_fc"], P["kr_note"], P["kr_used"]
     mkt = P["market"]
     cancelled: List[str] = []
-    if mkt.get("out") and ctx is not None and exposure_info(ctx)["pending_usd"] > 0:
+    if mkt.get("out") and ctx is not None and any(o["action"] == "BUY" for o in ctx["orders"]):
         try:                                        # v6.2: KINT alatt a szerver függő vételi megbízásai törlődnek
-            done, foreign = ib_job(cancel_buy_orders)
+            done, foreign = ib_job(cancel_buy_orders)             # (a naplóba CANCEL_BUYS-ként kerül)
             cancelled = done + [f"{x} (NEM törölhető innen, töröld TWS-ben)" for x in foreign]
-            journal("MARKET_EXIT_CANCEL_BUYS", done=done, foreign=foreign)
         except Exception as e:
             cancelled = [f"a függő vételek törlése nem sikerült: {_err(e)}"]
     payload = {"created": time.time(), "asof": _asof_key(), "items": proposals, "blockers": blockers}
@@ -3990,13 +3993,16 @@ def core_note(ctx: dict) -> str:
     eqv = (ctx.get("acct") or {}).get("equity_usd") or 0.0
     val = sum(abs(p.get("value_usd") or 0.0) for p in ctx["positions"].values()
               if p["symbol"] in cs and p.get("sec", "STK") == "STK")
+    mout = bool((ctx.get("market") or {}).get("out"))
     if eqv <= 0:
         return "ETF-mag: a számlaérték nem ismert."
+    if val <= 0 and mout:                          # v6.2: KINT alatt a magot sem javasoljuk megvenni
+        return ("ETF-mag: nincs. A piaci szabály KINT, ezért most nem javaslom a megvételét; a magot kézzel kezeled, "
+                "a szerver nem nyúl hozzá.")
     if val <= 0:
         return (f"ETF-mag: nincs. A profil szerint a számla {CFG.core_frac * 100:.0f}%-a (~{_f(CFG.core_frac * eqv, 0)} USD) "
                 "egy S&P 500 UCITS ETF-ben lenne (pl. CSPX vagy VUAA); ezt kézzel vedd meg a TWS-ben.")
     share = val / eqv
-    mout = bool((ctx.get("market") or {}).get("out"))
     if mout and share < CFG.core_frac - 0.10:      # v6.2: KINT alatt a magot nem javasoljuk visszatölteni
         return (f"ETF-mag: a számla {share * 100:.0f}%-a (cél {CFG.core_frac * 100:.0f}%) - a piaci szabály KINT, "
                 "ezért most nem javaslom a visszatöltését; a magot kézzel kezeled, a szerver nem nyúl hozzá")
@@ -4005,6 +4011,15 @@ def core_note(ctx: dict) -> str:
 
 
 LEGACY_SLEEVE = {"SOXL", "UPRO", "TLT", "TQQQ", "SQQQ", "SPXU", "SOXS"}   # a v5.3 tőkeáttételes profiljainak ETF-jei
+
+
+def is_momentum_position(sym: str, uni: Dict[str, str], gone: Optional[Dict[str, str]] = None) -> bool:
+    """A stratégia által kezelt (momentum-) pozíció-e: az univerzum tagja, onnan kikerült tag vagy a megszűnt
+    tőkeáttételes profilok ETF-je. A kézzel tartott egyéb papírokhoz (pl. GLD, VOO, SPY) és az ETF-maghoz a
+    piaci szabály nem nyúl."""
+    if sym == BENCH or sym in core_symbol_set():
+        return False
+    return sym in uni or sym in (gone or {}) or sym in LEGACY_SLEEVE
 
 
 def exit_suggestions(ctx: dict, rank: pd.DataFrame, reg: dict, uni: Dict[str, str]) -> List[Tuple[str, str]]:
@@ -4041,7 +4056,7 @@ def exit_suggestions(ctx: dict, rank: pd.DataFrame, reg: dict, uni: Dict[str, st
         elif s in LEGACY_SLEEVE and s not in uni and s not in core_symbol_set():
             why.append("a v6.0-ban megszűnt tőkeáttételes profil (agressziv_alpha / tokeattetes_mag) része volt - "
                        "ha nem szándékosan tartod, zárd")
-        if mout and s not in core_symbol_set():
+        if mout and is_momentum_position(s, uni, gone):
             why.insert(0, market_exit_reason(mkt))
         if why:
             out.append((s, "; ".join(why)))
@@ -4583,8 +4598,8 @@ Claude Desktopban elég ennyit írni (vagy a + menüben az IBKR-parancsok közü
 - „backtest 24” - az elmúlt 24 hónap az aktív profillal (pl. „backtest 24, 5000 dollár, momentum”)
 - „státusz” - számla, pozíciók, védő stopok, figyelmeztetések
 - „vészfék” - új vételek tiltása, függő vételek törlése (kikapcsolás: „vészfék ki” + jelszó)
-- Piaci szabály (mindegyik profilban): ha a SPY 5%-nál mélyebben az SMA200 alá zár, a szerver minden momentum-
-  pozícióra zárást javasol, és nem vesz, amíg a SPY újra az SMA200 fölé nem zár („státusz” mutatja, hol tart)
+- Piaci szabály (mindegyik profilban): ha a SPY mélyen (alapból 5%-nál mélyebben) az SMA200 alá zár, a szerver minden
+  momentum-pozícióra zárást javasol, és nem vesz, amíg a SPY újra az SMA200 fölé nem zár („státusz” mutatja, hol tart)
 - „kronos NVDA” - Kronos-előrejelzés: várható pálya, 10-90%-os sáv, emelkedés valószínűsége, volatilitás, grafikon
 - „kronos rangsor” - a 'kronos' profil jelöltjei momentum + Kronos szerint (tájékoztató)
 - „vegyél 3 KO-t 70.10-es limittel, 60-as stoppal” - kézi vétel; „pozícióméret NVDA” - mennyit vehetnék

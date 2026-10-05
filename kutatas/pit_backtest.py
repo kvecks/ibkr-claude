@@ -154,6 +154,7 @@ class Opts:
                                            # "exit", "sizing"} - a havi előrejelzéseket a kronos_pit.py készíti
     off: Optional[np.ndarray] = None       # válságvédelem (2. lépcső): off[t] igaz = KINT a t. nap zárója alapján
                                            # (minden tartott papír zárása, vétel és feltöltés tilos; lásd valsagvedelem.py)
+    off_core_hold: bool = False            # KINT alatt a mag-profil ETF-magját sem igazítja vissza (mint az élő szerver)
     entry_pool: str = "lim"                # lim (v6.0, mint a napi rutin): csak a tartási határon belülről vesz (forduló napján
                                            # top-N, egyébként top-2N); 3N: a v5.3-ig használt top-3N vételi kör
                                            # határon belülről (top-N a forduló napjain, egyébként top-2N)
@@ -371,7 +372,7 @@ class Sim:
                 if why:
                     pend_exit.add(j)
             # ETF-mag: induláskor megvesszük, és ha 10 pontnál többel eltér a céltól, visszaigazítjuk
-            if c.core_frac > 0:
+            if c.core_frac > 0 and not (off_now and o.off_core_hold):
                 share = core_val / eq if eq > 0 else 0
                 if core_sh == 0 or abs(share - c.core_frac) > 0.10:
                     pend_buy.append((CORE, c.core_frac * eq - core_val, False, "core"))
