@@ -14,6 +14,7 @@ Szintetikus tőkeáttételes ETF (napi újrasúlyozás, mint a TQQQ / UPRO / SOX
 Kockázatmentes kamat: a 3 hónapos amerikai kincstárjegy éves átlaghozama (kerekítve, kézi táblázat), naponta 1/252-ed rész.
 """
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -24,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import pit_backtest as pb  # noqa: E402
 
-DATA = "/tmp/claude-0/-home-user-ibkr-claude/25c894ae-4df7-5f3d-aa9f-dccb19adae27/scratchpad/data"
+DATA = os.environ.get("PIT_DATA") or None    # None: kutatas/adat (lásd pit_adat.data_dir)
 
 # 3 hónapos T-bill éves átlag (%), kerekítve
 TBILL = {1995: 5.5, 1996: 5.0, 1997: 5.1, 1998: 4.8, 1999: 4.6, 2000: 5.8, 2001: 3.4, 2002: 1.6, 2003: 1.0,

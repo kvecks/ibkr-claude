@@ -1,5 +1,8 @@
 # Hosszú távú backtest és a dinamikus univerzum vizsgálata (2026-10-05)
 
+> Az 1–4. szakasz a v5.3-as szabályokkal készült (vételi kör: top-3N). A v6.0 javított vételi körével mért,
+> frissített számok az 5. szakaszban vannak. A `konzervativ` és az `agressziv` profil a v6.0-ban megszűnt.
+
 ## Mit és hogyan mértünk
 
 - **Adat:** napi árfolyamok 1995-01 – 2026-10-01, ~970 papír, köztük a már kiesett vagy megszűnt S&P 500 tagok egy
@@ -103,19 +106,54 @@ vészstop ritkán aktiválódik. A teljes rezsimszűrő (SPY < SMA200: kiszáll�
 
 Szándékosan nem optimalizáltuk tovább: a legjobb kombináció kiválasztása ugyanazon az adaton túlillesztés lenne.
 
-## 5. Talált hiba a napi rutin logikájában (nem javítva, javaslat)
+## 5. Javítva a v6.0-ban: a vételi kör a tartási határon belül
 
-A napi rutin a rangsor első **3N** helyéről vesz, a zárási javaslat viszont a havi forduló napjain mindent zár, ami
-nincs a **top-N**-ben, egyébként pedig ami nincs a top-2N-ben. Ezért a megvett papír egy része másnap zárási
-javaslatot kap: a zárások ~45%-a a vétel utáni 4 napon belül történik. A szerver saját `run_backtest`-je ezt nem
-mutatja, mert havi rotációt szimulál. Ha a vétel is csak a tartási határon belülről történne (`entry_pool="lim"` a
-szimulátorban), a gyors zárások aránya ~25%-ra esne. Az időpont-helyes univerzumban az eredmény azonos vagy jobb lenne (momentum: évi 19.6% a 18.6% helyett, max. visszaesés -57% a -60% helyett). Ez a
-stratégia logikájának módosítása, ezért ebben a körben nem nyúltunk hozzá.
+**A hiba (v5.3-ig):** a napi rutin a rangsor első **3N** helyéről vett. A zárási javaslat viszont a havi forduló
+napjain mindent zárt, ami nem volt a **top-N**-ben, egyébként pedig ami nem volt a top-2N-ben. A megvett papír egy
+része így másnap zárási javaslatot kapott: a zárások ~45%-a a vétel utáni 4 napon belül történt. A szerver
+`run_backtest`-je ezt nem mutatta, mert havi rotációt szimulál.
+
+**A javítás (v6.0):** a napi rutin és a `run_backtest` is csak a tartási határon belülről vesz: a forduló napjain
+top-N, egyébként top-2N (`exit_rank_limit()[0]`). A `kutatas/pit_backtest.py` alapértéke is ez (`entry_pool="lim"`).
+
+Újrafuttatva a három megmaradt profilra (1997-01 – 2026-10, napi szimuláció). A gyors zárás a vétel utáni 4 napon
+belüli zárások aránya.
+
+| profil / univerzum | vételi kör | évi hozam | Sharpe | max. visszaesés | gyors zárás | zárás / év |
+|---|---|---:|---:|---:|---:|---:|
+| **mag / időpont-helyes** | **tartási határ (v6.0)** | **15.1%** | **0.72** | **-52.5%** | **26%** | **49** |
+| mag / időpont-helyes | top-3N (v5.3) | 15.2% | 0.72 | -53.0% | 44% | 67 |
+| **momentum / időpont-helyes** | **tartási határ (v6.0)** | **19.6%** | **0.72** | **-56.9%** | **26%** | **49** |
+| momentum / időpont-helyes | top-3N (v5.3) | 18.6% | 0.69 | -60.1% | 45% | 68 |
+| **lendulet / időpont-helyes** | **tartási határ (v6.0)** | **20.7%** | **0.67** | **-65.8%** | **23%** | **28** |
+| lendulet / időpont-helyes | top-3N (v5.3) | 20.7% | 0.67 | -66.0% | 32% | 32 |
+| mag / mai S&P 500 tagok | tartási határ | 23.8% | 0.92 | -62.1% | 25% | 42 |
+| momentum / mai S&P 500 tagok | tartási határ | 35.6% | 0.98 | -66.7% | 25% | 44 |
+| lendulet / mai S&P 500 tagok | tartási határ | 49.4% | 1.12 | -65.8% | 22% | 26 |
+| mag / fix 49 papír | tartási határ | 19.8% | 0.89 | -48.9% | 20% | 34 |
+| momentum / fix 49 papír | tartási határ | 27.6% | 0.96 | -45.9% | 20% | 36 |
+| lendulet / fix 49 papír | tartási határ | 33.3% | 0.97 | -54.9% | 23% | 21 |
+| SPY | – | 10.0% | 0.59 | -55.2% | – | – |
+
+**Medvepiacok, tartási határral (időpont-helyes):**
+
+| | dotcom | 2008 | 2009 fellendülés | Covid | 2022 |
+|---|---:|---:|---:|---:|---:|
+| mag | -51% | -51% | +33% | -31% | -10% |
+| momentum | -52% | -47% | +12% | -28% | +8% |
+| lendulet | -63% | -56% | +4% | -28% | +30% |
+
+**Következtetés:**
+- A javítás nem hozamjavító trükk, hanem a felesleges forgás megszüntetése: a gyors zárások aránya ~45%-ról ~25%-ra
+  esik, évente 15–30%-kal kevesebb a zárás.
+- A hozam a `momentum`-nál nő (+1 pont, kisebb visszaesés), a `mag`-nál és a `lendulet`-nél lényegében változatlan.
+- A mai tagokon és a fix listán mért számok továbbra is túlélési torzítást tartalmaznak; a reális becslés az
+  időpont-helyes sor.
 
 ## Futtatás
 
 ```
 pip install pyarrow
 python kutatas/pit_adat.py            # letölti az adatot (~160 MB) a kutatas/adat mappába, és felépíti a panelt
-python kutatas/pit_backtest.py        # profilok × univerzumok táblázat
+python kutatas/pit_backtest.py        # a három profil × univerzum × vételi kör táblázata (kb. 1 perc a panel után)
 ```
