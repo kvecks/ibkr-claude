@@ -1,6 +1,7 @@
 # Hosszú távú backtest és a dinamikus univerzum vizsgálata (2026-10-05)
 
 > **Válságvédelem (v6.2):** a kétlépcsős piaci szabály vizsgálata és eredménye: [`VALSAGVEDELEM.md`](VALSAGVEDELEM.md).
+> **Éjszakai lendület (C modell):** előre regisztrált teszt, nem ment át (2010 után nem javít, a keresztmetszetben nincs többlet): [`EJSZAKAI.md`](EJSZAKAI.md).
 >
 > Az 1–4. szakasz a v5.3-as szabályokkal készült (vételi kör: top-3N). A v6.0 javított vételi körével mért,
 > frissített számok az 5. szakaszban vannak. A `konzervativ` és az `agressziv` profil a v6.0-ban megszűnt.

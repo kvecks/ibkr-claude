@@ -2,7 +2,8 @@
 összegével keveri (Lou-Polk-Skouras 2019, „A tug of war”). Előzetes regisztráció (a szabály, a tesztsor és a K1-K8
 elfogadási feltételek, a teszt előtt rögzítve): kutatas/EJSZAKAI_ELOREGISZTRACIO.md; eredmény: kutatas/EJSZAKAI.md.
 
-    PIT_DATA=... python kutatas/ejszakai.py         # a teljes tesztsor (~10 perc) -> ejszakai_eredmeny.csv / .json
+    PIT_DATA=... python kutatas/ejszakai.py              # a teljes tesztsor (~10 perc) -> ejszakai_eredmeny.csv / .json
+    PIT_DATA=... python kutatas/ejszakai.py --diagnozis  # utólag: honnan jött az előzetes mérés többlete
 
 A jelfüggvények (overnight, intraday, window_sum, pct_rank, blend) tisztán a panel tömbjeiből számolnak, a t. napi
 érték csak a t-21. napig ismert adatot használja (tests/test_ejszakai.py ellenőrzi).
@@ -506,5 +507,39 @@ def main():
     print(f"\n-> {OUT_CSV.name}, {OUT_JSON.name}")
 
 
+def diagnozis():
+    """Utólagos diagnózis (nem része az előzetes regisztrációnak): honnan jött az előzetes mérés 2010 utáni többlete?
+    Az előzetes mérés két ponton tért el: (1) éjszakai hozam csak tagsági napokon, ami legalább 200 tagsági napot
+    követel az ablakban (a frissen felvett papír ~10 hónapig kimarad); (2) rang az összes papír között."""
+    warnings.simplefilter("ignore")
+    import valsagvedelem as vv
+    P = pb.Panel()
+    T, N = P.C0.shape
+    off, _ = vv.market_exit_states(P.spy)
+    allc = np.ones((T, N), bool)
+    seasoned = np.nan_to_num(window_sum(np.where(P.member, 1.0, np.nan), A, B, 0)) >= NEED
+    on_all, on_mem = overnight(P), overnight(P, member_only=True)
+    variants = {
+        "mostani (12-1)": None,
+        "mostani + csak régi tag (>=200 tagsági nap az ablakban)": np.where(seasoned, P.MOM, np.nan),
+        "C (végleges)": blend(P, window_sum(on_all)),
+        "C, de rang az összes papír között": blend(P, window_sum(on_all), universe=allc),
+        "C, de éjszakai hozam csak tagsági napokon": blend(P, window_sum(on_mem)),
+        "előzetes mérés (mindkét eltérés)": blend(P, window_sum(on_mem), universe=allc),
+        "C + csak régi tag": np.where(seasoned, blend(P, window_sum(on_all)), np.nan),
+    }
+    for name, sc in variants.items():
+        e = run(P, "lendulet", sc, off)["equity"]
+        m, a_, b_ = met(e), met(e, "1997-01-01", "2009-12-31"), met(e, "2010-01-01")
+        print(f"{name:58s} évi {pct(m['CAGR'])}  maxDD {pct(m['MaxDD'])}  Sharpe {m['Sharpe']:.2f} | 97-09 "
+              f"{pct(a_['CAGR'])} | 10-26 {pct(b_['CAGR'])}", flush=True)
+    hits = []
+    for t in range(400, T, 5):
+        f = np.flatnonzero(P.member[t] & np.isfinite(P.MOM[t]))
+        if len(f) >= 50:
+            hits.append(np.mean(~seasoned[t, f[np.argsort(-P.MOM[t, f])[:10]]]))
+    print(f"a 12-1 top-10 közül új tag (<200 tagsági nap az ablakban) átlagosan: {np.mean(hits) * 100:.1f}%")
+
+
 if __name__ == "__main__":
-    main()
+    diagnozis() if "--diagnozis" in sys.argv else main()
