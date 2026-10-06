@@ -110,6 +110,8 @@ Szándékosan nem optimalizáltuk tovább: a legjobb kombináció kiválasztása
 
 ## 5. Javítva a v6.0-ban: a vételi kör a tartási határon belül
 
+> Frissített, külön számok (vételek évente, 4 és 6 napon belüli zárások, válságvédelemmel is, a kis számla díjterhe): [FORGAS.md](FORGAS.md).
+
 **A hiba (v5.3-ig):** a napi rutin a rangsor első **3N** helyéről vett. A zárási javaslat viszont a havi forduló
 napjain mindent zárt, ami nem volt a **top-N**-ben, egyébként pedig ami nem volt a top-2N-ben. A megvett papír egy
 része így másnap zárási javaslatot kapott: a zárások ~45%-a a vétel utáni 4 napon belül történt. A szerver

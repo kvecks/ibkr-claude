@@ -128,3 +128,7 @@ mag visszatöltését. Így modellezve a különbség kicsi:
     technikai hiba (adat, megbízások, kapcsolat), és a piaci szabály BENT, kapcsold ki a jelszóval (a csúcs
     nullázódik). A teszt szerint, ha soha nem kapcsolod vissza, a lendulet évi ~23% helyett ~8%-ot hozott volna; ha
     néhány napon belül visszakapcsolod, gyakorlatilag semmit nem veszítesz.”
+
+## A vételi kör javítása
+
+A fölösleges forgás csökkentésének (vételi kör a tartási határon belül, v6.0) külön számai: [FORGAS.md](FORGAS.md).
