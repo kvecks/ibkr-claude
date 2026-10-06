@@ -30,13 +30,12 @@ import datetime as dt
 import importlib.util
 import json
 import logging
-import math
 import os
 import sys
 import time
 import traceback
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -653,6 +652,7 @@ class Bot:
             log.info("%s: az IB szerint ma nincs kereskedés", self.day)
             return 0
         self.deadline = plan_t["deadline"]
+        self.close_dt = plan_t["close"]
         self.load_day_state()
         if plan_t["action"] == "keso":
             self.alert(f"a bot későn indult ({self.now():%H:%M} New York; határidő {self.deadline:%H:%M}) - ma nem "
@@ -666,6 +666,7 @@ class Bot:
             self.dry = True
             self.notes.append("a bot/STOP fájl létezik: semmit nem küldök be (a tervet elküldöm)")
         self.assert_paper()
+        srv._sync_profile_from_file()              # ha a felhasználó a várakozás alatt a chatben profilt váltott
         log.info("napi rutin indul (profil %s, %s)", srv.CFG.risk_profile, "PRÓBAÜZEM" if self.dry else "paper")
         self.plan = plan = srv.daily_plan(lambda m: log.info("rutin: %s", m))
         ctx = plan["ctx"]
@@ -733,8 +734,10 @@ class Bot:
             self.kill_notice(self.ctx_end, plan)     # a futás közben bekapcsolt vészfék is még ma jelez
         try:
             self.log_fills()
-        except OSError as e:
-            log.warning("a kötésnapló (kotesek.csv) nem írható: %s", e)
+            self.annotate_closes(plan)
+        except Exception as e:                       # a kötésnapló hibája (pl. Excelben nyitva) ne állítsa le a botot
+            log.warning("kötésnapló (kotesek.csv): %s", traceback.format_exc()[-800:])
+            self.notes.append(f"a kötésnapló (kotesek.csv) nem frissíthető: {srv._err(e)}")
         try:
             self.weekly_report()                     # a hét első futásakor; a napi összefoglaló marad az utolsó üzenet
         except Exception as e:                       # a heti jelentés hibája ne állítsa le a botot
@@ -742,6 +745,10 @@ class Bot:
             self.notes.append(f"a heti jelentés nem készült el: {srv._err(e)}")
         self.tg.send(self.summary())
         self.save_mem(self.mem)
+        try:
+            self.after_close()                       # a záró aukció teljesüléseinek rögzítése (16:05 New York)
+        except Exception:
+            log.warning("zárás utáni rögzítés: %s", traceback.format_exc()[-800:])
         return 0
 
     # ---- piaci szabály, vészfék, teljesítmény
@@ -772,9 +779,9 @@ class Bot:
         if prev.get("out") is None and not m["out"]:
             self.mem["market"] = cur
             return                                   # első futás, BENT: nincs mit jelezni
-        if prev.get("out") == m["out"] and prev.get("since") == m["since"]:
-            self.mem["market"] = cur
-            return                                   # (out, since) változott: új szakasz, a két futás között is
+        if prev.get("out") == m["out"] and not (prev.get("asof") and m["since"] and m["since"] > prev["asof"]):
+            self.mem["market"] = cur                 # nincs új szakasz; a "since" a gördülő 5 éves adatablak vagy
+            return                                   # adatkorrekció miatt is mozoghat, az nem állapotváltás
         c = self.srv.CFG
         uni = plan.get("uni") or {}
         gone = self.srv.universe_dropouts()
@@ -847,9 +854,22 @@ class Bot:
         if not start:
             self.mem["start"] = start = {"date": str(self.day), "equity": float(eq), "spy": float(spy)}
         self.perf = (start["date"], eq / start["equity"] - 1.0, spy / start["spy"] - 1.0)
-        if not self.dry:                             # a heti jelentéshez: napi számlaérték és SPY-árfolyam
+        if not self.dry:                             # a heti jelentéshez: számlaérték és SPY az előző záróárakon
+            a = ctx.get("acct") or {}
+            nl, pe = a.get("net_liq_base"), a.get("prev_equity_base")
+            day_ret = (ctx.get("risk") or {}).get("day_ret")
+            if nl and pe:
+                eq_close = float(eq) * float(pe) / float(nl)
+            elif day_ret is not None:
+                eq_close = float(eq) / (1.0 + float(day_ret))
+            else:
+                eq_close = float(eq)
+            spy_df = ((self.plan or {}).get("data") or {}).get(self.srv.BENCH)
+            rec = {"eq": float(eq), "spy": float(spy), "eq_close": eq_close}
+            if spy_df is not None and len(spy_df):
+                rec.update(spy_close=float(spy_df["close"].iloc[-1]), asof=str(spy_df.index[-1].date()))
             log_ = self.mem.setdefault("equity_log", {})
-            log_[str(self.day)] = {"eq": float(eq), "spy": float(spy)}
+            log_[str(self.day)] = rec
             for k in sorted(log_)[:-400]:
                 del log_[k]
 
@@ -951,46 +971,152 @@ class Bot:
                 w.writerow([str(self.day), "", f"TELJESÜLÉS {fl['symbol']}", fl["ref"], f"{fl['side']} {fl['shares']:g}",
                             f"{fl['price']:.2f}", fl["kind"]])
 
-    FILL_COLS = ["datum", "ido", "papir", "oldal", "darab", "ar", "dij", "tipus", "ref", "exec_id"]
+    FILL_COLS = ["datum", "ido", "papir", "oldal", "darab", "ar", "dij", "tipus", "ref", "exec_id", "zaro"]
 
-    def log_fills(self) -> None:
-        """A teljesülések (díjjal) a bot/naplo/kotesek.csv-be - a heti jelentés kötési ár / díj elemzéséhez. Egy
-        teljesülést csak egyszer ír be (végrehajtás-azonosító, ennek híján dátum + papír + oldal + darab + ár)."""
+    @staticmethod
+    def fill_kind(ref: str, side: str) -> str:
+        """A teljesülés fajtája a megbízás-azonosítóból."""
+        if side == "BUY":
+            return "vétel"
+        if ref.startswith("BOT-") and ref.endswith("-V"):
+            return "stop"                            # a zárás / vétel védő stopja (OCA vagy bracket)
+        if ref.startswith("BOT-") and "-ZAR" in ref:
+            return "zárás"
+        if ref.startswith("BOT-"):
+            return "stop"                            # pótolt védő stop
+        return "eladás (chat / TWS - zárás vagy stop)"
+
+    def fetch_executions(self) -> List[dict]:
+        """Az IB végrehajtási listája (a TWS alapból csak a mai napot adja vissza). A díj az ib.fills()-ből jön: a
+        reqExecutions új Fill-objektumainak díja üres; a 0 vagy az ismeretlen díj None (a jelentés akkor becsül)."""
+        def fn(ib, ibm):
+            try:
+                ex = ib.reqExecutions()
+            except Exception:
+                ex = ib.fills()
+            coms = {}
+            try:
+                for f2 in ib.fills() or []:
+                    eid = str(getattr(getattr(f2, "execution", None), "execId", "") or "")
+                    c = getattr(getattr(f2, "commissionReport", None), "commission", None)
+                    if eid and c is not None and 0 < float(c) < 1e9:
+                        coms[eid] = float(c)
+            except Exception:
+                pass
+            out = []
+            for f in ex or []:
+                e = f.execution
+                ref = getattr(e, "orderRef", "") or ""
+                side = "BUY" if str(e.side).upper() in ("BOT", "BUY") else "SELL"
+                eid = str(getattr(e, "execId", "") or "")
+                cr = getattr(f, "commissionReport", None)
+                c = getattr(cr, "commission", None) if cr is not None else None
+                com = coms.get(eid)
+                if com is None and c is not None and getattr(cr, "execId", "") and 0 < float(c) < 1e9:
+                    com = float(c)
+                tm = getattr(e, "time", "") or getattr(f, "time", "")
+                day = tm.astimezone(idozites.NY).date() if hasattr(tm, "astimezone") and getattr(tm, "tzinfo", None) \
+                    else (tm.date() if hasattr(tm, "date") else None)
+                out.append({"symbol": f.contract.symbol, "side": side, "shares": float(e.shares),
+                            "price": float(e.price), "ref": ref, "kind": self.fill_kind(ref, side), "time": str(tm),
+                            "date": str(day) if day else str(tm)[:10], "commission": com, "exec_id": eid})
+            return out
+        return self.job(fn, wait=60)
+
+    def log_fills(self, fills: Optional[List[dict]] = None) -> int:
+        """A teljesülések (díjjal) a bot/naplo/kotesek.csv-be. Egy teljesülést csak egyszer ír be (végrehajtás-
+        azonosító, ennek híján dátum + papír + oldal + darab + ár). Vissza: az új sorok száma."""
         if self.dry:
-            return
-        fills = self.fills_since_yesterday()
+            return 0
+        fills = self.fills_since_yesterday() if fills is None else fills
         if not fills:
-            return
+            return 0
         path = self.naplo / "kotesek.csv"
         seen = {r.get("exec_id") or "|".join(r.get(k, "") for k in ("datum", "papir", "oldal", "darab", "ar"))
                 for r in self.read_fills()}
-        new = not path.exists()
+        new = not path.exists() or path.stat().st_size == 0
         self.naplo.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", newline="", encoding="utf-8-sig" if new else "utf-8") as f:
+        n = 0
+        with open(path, "w" if new else "a", newline="", encoding="utf-8-sig" if new else "utf-8") as f:
             w = csv.writer(f, delimiter=";")
             if new:
                 w.writerow(self.FILL_COLS)
             for fl in fills:
                 row = [fl.get("date", ""), fl.get("time", ""), fl["symbol"], fl["side"], f"{fl['shares']:g}",
                        f"{fl['price']:.4f}", "" if fl.get("commission") is None else f"{fl['commission']:.4f}",
-                       fl["kind"], fl["ref"], fl.get("exec_id", "")]
+                       fl["kind"], fl["ref"], fl.get("exec_id", ""), ""]
                 key = fl.get("exec_id") or "|".join(row[k] for k in (0, 2, 3, 4, 5))
                 if key in seen:
                     continue
                 seen.add(key)
                 w.writerow(row)
+                n += 1
+        return n
 
     def read_fills(self) -> List[dict]:
+        """A kötésnapló sorai; a sérült (csonka) sorokat kihagyja, a nem UTF-8 karaktereket kicseréli."""
         path = self.naplo / "kotesek.csv"
         try:
-            with open(path, newline="", encoding="utf-8-sig") as f:
-                return list(csv.DictReader(f, delimiter=";"))
+            with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
+                rows = list(csv.DictReader(f, delimiter=";"))
         except OSError:
             return []
+        need = ("datum", "papir", "oldal", "darab", "ar", "tipus", "ref")
+        return [r for r in rows if all(isinstance(r.get(k), str) for k in need)]
 
-    def sent_orders(self, since: dt.date) -> List[str]:
-        """A since óta beküldött LOC-megbízások azonosítói (vétel, feltöltés, zárás) a napi állapotfájlokból."""
-        out: List[str] = []
+    def annotate_closes(self, plan: dict) -> None:
+        """A tegnapi teljesülések mellé a tegnapi tényleges záróár (a csúszás méréséhez): a mai rutin adatában a tegnapi
+        gyertya még nincs osztalékkal visszakorrigálva. Csak az üres "zaro" mezőket tölti ki."""
+        if self.dry or not plan or not plan.get("data"):
+            return
+        path = self.naplo / "kotesek.csv"
+        rows = self.read_fills()
+        if not rows:
+            return
+        changed = False
+        for r in rows:
+            if r.get("zaro"):
+                continue
+            df = plan["data"].get(r["papir"])
+            if df is None or not len(df) or str(df.index[-1].date()) != r["datum"]:
+                continue
+            r["zaro"] = f"{float(df['close'].iloc[-1]):.4f}"
+            changed = True
+        if changed:
+            tmp = path.with_suffix(".tmp")
+            with open(tmp, "w", newline="", encoding="utf-8-sig") as f:
+                w = csv.DictWriter(f, fieldnames=self.FILL_COLS, delimiter=";", extrasaction="ignore")
+                w.writeheader()
+                for r in rows:
+                    w.writerow({k: r.get(k) or "" for k in self.FILL_COLS})
+            tmp.replace(path)
+
+    def after_close(self) -> None:
+        """A zárás után 5 perccel a mai teljesülések (a záró aukció LOC-kötései) rögzítése: a TWS a végrehajtásokat
+        alapból csak a mai napra adja vissza, így másnap már nem látszanának. Csak ha ma ment ki megbízás."""
+        close = getattr(self, "close_dt", None)
+        if self.dry or self.stopped() or not self.orders_sent or close is None:
+            return
+        target = close + dt.timedelta(minutes=5)
+        if self.now() > target + dt.timedelta(minutes=40):
+            return
+        self.sleep_until(target)
+        self._fills = None
+        try:
+            n = self.log_fills(self.fetch_executions())
+        except Exception as e:
+            log.warning("a zárás utáni teljesülések nem rögzíthetők: %s", self.srv._err(e))
+            return
+        days = self.mem.setdefault("fills_days", [])
+        if str(self.day) not in days:
+            days.append(str(self.day))
+        del days[:-120]
+        self.save_mem(self.mem)
+        log.info("zárás után: %d új teljesülés rögzítve", n)
+
+    def sent_orders(self, since: dt.date) -> List[Tuple[str, str]]:
+        """A since óta beküldött LOC-megbízások (nap, azonosító): vétel, feltöltés, zárás - a napi állapotfájlokból."""
+        out: List[Tuple[str, str]] = []
         for p in sorted(self.naplo.glob("20*-*-*.json")):
             try:
                 d = dt.date.fromisoformat(p.stem)
@@ -1001,35 +1127,39 @@ class Bot:
                     refs = json.loads(p.read_text(encoding="utf-8")).get("refs") or []
                 except (OSError, ValueError):
                     continue
-                out += [r for r in refs if "-VET" in r or "-ZAR" in r]
+                out += [(str(d), r) for r in refs if ("-VET" in r or "-ZAR" in r) and not r.endswith("-V")]
         return out
 
     def weekly_report(self) -> None:
         """Heti jelentés (a hét első futásakor, az előző hétről): a paper számla hozama az elmúlt héten és az indulás
-        óta, a szerver saját backtestje ugyanarra az időszakra és a SPY mellett, és a különbség okai: kötési ár, díj,
-        ki nem teljesült megbízás, időzítés. Pár hét alatt nem a hozam a mérce, hanem a szabálykövetés."""
+        óta (az előző záróárakon), a szerver saját backtestje ugyanarra az időszakra és a SPY mellett, és a különbség
+        okai: kötési ár, díj, ki nem teljesült megbízás, időzítés. Pár hét alatt nem a hozam a mérce, hanem a
+        szabálykövetés."""
         srv = self.srv
         if self.dry or not self.plan:
             return
         week = "%d-W%02d" % self.day.isocalendar()[:2]
         start = self.mem.get("start")
-        elog = self.mem.get("equity_log") or {}
-        if self.mem.get("weekly_sent") == week or not start or len(elog) < 2:
+        if self.mem.get("weekly_sent") == week or not start:
+            return
+        elog = {k: v for k, v in (self.mem.get("equity_log") or {}).items()
+                if k >= start["date"] and v.get("eq_close") and v.get("asof")}
+        if len(elog) < 2:
             return
         sday = dt.date.fromisoformat(start["date"])
         if (self.day - sday).days < 5:
             return
-        days = sorted(elog)
-        now_k = days[-1]
-        prev_k = max([k for k in days if dt.date.fromisoformat(k) <= self.day - dt.timedelta(days=7)] or [days[0]])
-        eq_now, eq_prev = elog[now_k]["eq"], elog[prev_k]["eq"]
-        spy_now, spy_prev = elog[now_k]["spy"], elog[prev_k]["spy"]
-        tot = eq_now / start["equity"] - 1
-        spy_tot = spy_now / start["spy"] - 1
+        keys = sorted(elog)
+        cur = elog[keys[-1]]
+        old = [k for k in keys[:-1] if elog[k]["asof"] <= str(dt.date.fromisoformat(cur["asof"]) - dt.timedelta(days=7))]
+        prv = elog[old[-1] if old else keys[0]]
+        tot = cur["eq_close"] / start["equity"] - 1
         L = [f"📊 HETI JELENTÉS ({self.day}; {srv.CFG.risk_profile}, paper)",
-             f"Hozam az elmúlt héten ({prev_k} -> {now_k}): számla {self.pct(eq_now / eq_prev - 1, 1, True)} | SPY "
-             f"(árfolyam) {self.pct(spy_now / spy_prev - 1, 1, True)}",
-             f"Hozam az indulás ({start['date']}) óta: számla {self.pct(tot, 1, True)} | SPY {self.pct(spy_tot, 1, True)}"]
+             f"Hozam az elmúlt héten ({prv['asof']} -> {cur['asof']} záró): számla "
+             f"{self.pct(cur['eq_close'] / prv['eq_close'] - 1, 1, True)} | SPY (árfolyam) "
+             f"{self.pct(cur['spy_close'] / prv['spy_close'] - 1, 1, True)}",
+             f"Hozam az indulás ({start['date']}) óta ({cur['asof']} záró): számla {self.pct(tot, 1, True)} | SPY "
+             f"{self.pct(cur['spy_close'] / start['spy'] - 1, 1, True)}"]
         plan = self.plan
         bt = None
         try:
@@ -1045,40 +1175,44 @@ class Bot:
         elif bt is not None:
             L.append(f"A szerver backtestje nem futott: {bt.get('reason')}")
         # a különbség okai
-        data = plan["data"]
         fills = [r for r in self.read_fills() if r.get("datum", "") >= start["date"]]
         slip = fee = 0.0
-        n_fee_est = 0
+        n_fee_est = n_slip = 0
         for r in fills:
-            if r.get("tipus") not in ("vétel", "zárás"):
-                continue
-            sym, d = r["papir"], r["datum"]
             try:
                 sh, px = float(r["darab"]), float(r["ar"])
             except ValueError:
                 continue
-            df = data.get(sym)
-            if df is not None:
-                c = df["close"]
-                hit = c[c.index.strftime("%Y-%m-%d") == d]
-                if len(hit):
-                    slip += (px - float(hit.iloc[-1])) * sh * (1 if r["oldal"] == "BUY" else -1)
-            if r.get("dij"):
-                fee += float(r["dij"])
+            try:
+                d = float(r["dij"]) if r.get("dij") else None
+            except ValueError:
+                d = None
+            if d is not None and d > 0:
+                fee += d
             else:
                 fee += srv.commission_usd(sh, px)
                 n_fee_est += 1
+            if r.get("tipus") in ("vétel", "zárás") and r.get("zaro"):
+                try:
+                    slip += (px - float(r["zaro"])) * sh * (1 if r["oldal"] == "BUY" else -1)
+                    n_slip += 1
+                except ValueError:
+                    pass
+        days_ok = set(self.mem.get("fills_days") or [])
         sent = self.sent_orders(sday)
         filled_refs = {r.get("ref", "") for r in fills}
-        unfilled = [x for x in sent if x not in filled_refs]
+        checked = [(d, x) for d, x in sent if d in days_ok]
+        unfilled = [x for d, x in checked if x not in filled_refs]
         L.append("A különbség okai:")
-        L.append(f"- kötési ár: a teljesülések a napi záróárhoz képest összesen {slip:+.2f} USD "
-                 + ("(drágább vétel / olcsóbb eladás)" if slip > 0 else "(kedvezőbb)" if slip < 0 else "")
-                 + f" ({len(fills)} kötés)")
-        L.append(f"- díj: {fee:.2f} USD" + (f" ({n_fee_est} becsült)" if n_fee_est else "")
+        L.append(f"- kötési ár: a vételek / zárások a napi záróárhoz képest összesen {slip:+.2f} USD"
+                 + (" (drágább vétel / olcsóbb eladás)" if slip > 0.005 else " (kedvezőbb)" if slip < -0.005 else "")
+                 + f" ({n_slip} kötés; a LOC a záró aukción teljesül, ott ez közel 0)")
+        L.append(f"- díj: {fee:.2f} USD" + (f" ({n_fee_est} kötésnél becsült)" if n_fee_est else "")
                  + (f" | a backtestben {bt['fees']:.2f} USD" if bt and bt.get("ok") else ""))
-        L.append(f"- ki nem teljesült megbízás: {len(unfilled)}" + (" (" + ", ".join(sorted(unfilled)[:6]) + ")"
-                                                                   if unfilled else ""))
+        L.append(f"- ki nem teljesült megbízás: {len(unfilled)}"
+                 + (" (" + ", ".join(sorted(unfilled)[:6]) + ")" if unfilled else "")
+                 + (f" | {len(sent) - len(checked)} megbízás napjáról nincs zárás utáni rögzítés"
+                    if len(checked) < len(sent) else ""))
         L.append("- időzítés: a backtest havi periódusokban számol (belépés a periódus elején, kilépés a végén), a bot "
                  "naponta dönt (vétel a tartási határon belül, feltöltés, piaci kiszállás) - a maradék különbség "
                  "főleg ebből jön")
@@ -1094,43 +1228,34 @@ class Bot:
             self.mem["weekly_sent"] = week
 
     def fills_since_yesterday(self) -> List[dict]:
-        """A tegnapi záró óta teljesült megbízások (LOC-vételek / -zárások, elsült stopok) az IB végrehajtási
-        listájából. Ami nem a bot vagy a chat záró megbízása volt, az SELL oldalon elsült stopnak számít."""
+        """Az előző kereskedési nap és a mai nap teljesülései: a tegnapiak a kötésnaplóból (a zárás utáni rögzítésből),
+        a maiak (pl. ma elsült stop) az IB végrehajtási listájából."""
         if self._fills is not None:
             return self._fills
-
-        def fn(ib, ibm):
-            try:
-                ex = ib.reqExecutions()
-            except Exception:
-                ex = ib.fills()
-            out = []
-            for f in ex or []:
-                e = f.execution
-                ref = getattr(e, "orderRef", "") or ""
-                side = "BUY" if str(e.side).upper() in ("BOT", "BUY") else "SELL"
-                if side == "BUY":
-                    kind = "vétel"
-                elif "-ZAR" in ref:
-                    kind = "zárás"
-                elif ref.startswith("BOT-"):
-                    kind = "stop"                    # a bot vételének védő stopja vagy pótolt stop
-                else:
-                    kind = "eladás (chat / TWS - zárás vagy stop)"
-                cr = getattr(f, "commissionReport", None)
-                com = getattr(cr, "commission", None) if cr is not None else None
-                tm = getattr(e, "time", "") or getattr(f, "time", "")
-                out.append({"symbol": f.contract.symbol, "side": side, "shares": float(e.shares),
-                            "price": float(e.price), "ref": ref, "kind": kind, "time": str(tm),
-                            "date": str(tm.date()) if hasattr(tm, "date") else str(tm)[:10],
-                            "commission": float(com) if com is not None and math.isfinite(float(com)) and com < 1e9
-                            else None, "exec_id": str(getattr(e, "execId", "") or "")})
-            return out
-
+        prev = str(idozites.prev_trading_day(self.day))
+        out, seen = [], set()
         try:
-            self._fills = self.job(fn, wait=60)
+            live = self.fetch_executions()
         except Exception:
-            self._fills = []
+            live = []
+        for fl in live:
+            if fl.get("date", "") >= prev:
+                out.append(fl)
+                seen.add(fl.get("exec_id") or (fl["date"], fl["symbol"], fl["side"], fl["shares"], fl["price"]))
+        for r in self.read_fills():
+            if r["datum"] < prev:
+                continue
+            try:
+                fl = {"symbol": r["papir"], "side": r["oldal"], "shares": float(r["darab"]), "price": float(r["ar"]),
+                      "ref": r["ref"], "kind": r["tipus"], "time": r.get("ido", ""), "date": r["datum"],
+                      "commission": float(r["dij"]) if r.get("dij") else None, "exec_id": r.get("exec_id", "")}
+            except ValueError:
+                continue
+            key = fl["exec_id"] or (fl["date"], fl["symbol"], fl["side"], fl["shares"], fl["price"])
+            if key not in seen:
+                seen.add(key)
+                out.append(fl)
+        self._fills = out
         return self._fills
 
     def summary(self) -> str:
@@ -1166,7 +1291,7 @@ class Bot:
             L.append("Kihagyott jelöltek (kis számla): " + "; ".join(f"{sy} - {why}" for sy, why in skipped[:5]))
         fills = self.fills_since_yesterday()
         if fills:
-            L.append("Teljesülések (az IB végrehajtási listája):")
+            L.append("Teljesülések (tegnap és ma; a tegnapiak a zárás utáni rögzítésből):")
             for f in fills:
                 L.append(f"- {f['symbol']} {f['side']} {f['shares']:g} @ {f['price']:.2f} ({f['kind']})")
             stops = [f for f in fills if f["kind"] == "stop"]

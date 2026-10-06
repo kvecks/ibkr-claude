@@ -109,8 +109,16 @@ def _orders(ib, kind=None, action=None):
 
 def test_normal_nap_loc_vetel_bracket(botenv, tmp_path):
     bot, ib, sent, clock, data = botenv()
+    when = []
+    orig = ib.placeOrder
+
+    def place(c, o):
+        when.append(clock.now().astimezone(NY).strftime("%H:%M"))
+        return orig(c, o)
+    ib.placeOrder = place
     assert bot.run() == 0
-    assert clock.now().astimezone(NY).strftime("%H:%M") == "15:40"     # megvárta a célidőt
+    assert when and all(w == "15:40" for w in when)                    # megvárta a célidőt, és akkor küldött
+    assert clock.now().astimezone(NY).strftime("%H:%M") == "16:05"     # a zárás után rögzítette a teljesüléseket
     buys = _orders(ib, "LOC", "BUY")
     assert len(buys) == 3
     for t in buys:

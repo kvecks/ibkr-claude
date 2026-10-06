@@ -1,6 +1,6 @@
 # Kis számla realitása (v6.2)
 
-*2026-10-05; kód: `kutatas/kisszamla.py` (a `pit_backtest.Opts(small=True)` módja); nyers eredmény:
+*2026-10-06 (javítva a független átnézés nyomán); kód: `kutatas/kisszamla.py` (a `pit_backtest.Opts(small=True)` módja); nyers eredmény:
 `kutatas/kisszamla_eredmeny.csv`*
 
 ## Mit modellez a kis számla mód
@@ -22,38 +22,47 @@
 | | külső mérés | mi, top-3N vételi kör (mint a külső alap) | mi, v6.x vételi kör (ez fut) |
 |---|---:|---:|---:|
 | tört darab, 6 bp (a motor alapja) | 25,4% | **25,4%** | 25,0% |
-| kis számla, 5000 USD | 24,2% | 26,9% | 26,2% |
+| kis számla, 5000 USD | 24,2% | **24,5%** | 24,9% |
 | kis számla, 1 millió USD (ugyanaz a mechanika, súrlódás nélkül) | – | 25,9% | 25,5% |
-| díj + csúszás a tőke %-ában évente, 5000 USD | ~1,2% | **1,18%** (0,69 + 0,49) | 0,88% (0,56 + 0,32) |
+| díj + csúszás a tőke %-ában évente, 5000 USD | ~1,2% | **1,22%** (0,74 + 0,48) | 0,91% (0,57 + 0,34) |
 | minimumdíjas megbízás, 5000 USD | „főleg” | **100%** | **100%** |
 | túl drága jelölt miatt kihagyott vétel, 5000 USD | 0 | **0** | **0** |
-| kis számla, 10 000 USD | „eltűnik a különbség” | 26,3% | 26,3% |
+| kis számla, 10 000 USD | „eltűnik a különbség” | 25,7% (−0,15 pont) | 25,2% (−0,26 pont) |
 
-**Ami egyezik:**
+**Minden pont egyezik:**
 - az alap (25,4%);
+- a kis számla lemaradása: −0,9 pont az alaphoz, −1,4 pont az ugyanilyen mechanikájú nagy számlához képest (külső:
+  −1,2 pont);
 - a díjteher (~1,2% évente);
 - hogy szinte minden megbízás minimumdíjas;
-- hogy 5000 USD-nél nem kellett túl drága papírt kihagyni.
+- hogy 5000 USD-nél nem kellett túl drága papírt kihagyni;
+- hogy 10 000 USD-től a különbség gyakorlatilag eltűnik.
 
-**Ami ezen az egy pályán nem jött ki: a −1,2 pont.**
-- Itt a kis számla 2020-tól még jobb is volt: +1,0 pont (3N), illetve +0,7 pont (v6.x) az 1 millió USD-s számlához
-  képest.
-- Az ok szerencse, nem a modell hibája:
-  - a két számla ugyanazokat a papírokat vette ugyanazokon a napokon;
-  - a kerekítés miatt a 3 pozíció súlya eltér a tervezettől;
-  - ez évente ±5–9 pontos eltérést okoz.
+**Javítás a független átnézés nyomán (2026-10-06).**
+- Az első változat itt 26,9%-ot (3N), illetve 26,2%-ot (v6.x) mért 5000 USD-re, a nagy számla *fölött*. Ezt
+  szerencsének tulajdonítottam. Tévesen: a kutatási motor hibája volt.
+- **A hiba:** a motor kétszer kerekített.
+  - Egyszer a döntéskor, a döntés napi áron egész darabra.
+  - Egyszer a végrehajtáskor, a végrehajtás napi áron.
+  - Ha a papír a kettő között drágult, eggyel kevesebb darab ment, mint amennyi a keretbe fért. Az átlagos kitettség
+    így 73% lett a helyes 78% helyett.
+  - Ezen az egy pályán ez véletlenül javított a hozamon (a frissen drágult papírból kevesebbet vett), de nem a kis
+    számla tulajdonsága.
+- **Most:** a döntés a kerekítetlen célértéket adja tovább, és csak a végrehajtás kerekít, egyszer, az élő áron. A
+  szerver és a bot is így számol.
+
+**Évente (v6.x vételi kör):** a kis számla a legtöbb évben 1–2 ponttal marad le. 2024-ben 5,3 ponttal, ebből 3,3 pont
+az NVDA: a 2024. júniusi split előtt 480–1200 USD-be került, és egy 1700 USD-s keretbe csak 1–3 darab fért belőle.
 
 | év | 1 M USD | 5000 USD | különbség | kitettség 1 M / 5000 USD |
 |---|---:|---:|---:|---|
-| 2020 | +12,4% | +7,0% | −5,4 | 75% / 62% |
-| 2021 | −2,2% | −0,4% | +1,8 | 93% / 82% |
-| 2022 | +2,0% | +3,9% | +1,9 | 34% / 32% |
-| 2023 | +14,4% | +9,5% | −4,9 | 93% / 82% |
-| 2024 | +65,6% | +73,8% | +8,2 | 96% / 89% |
-| 2025 | −11,2% | −4,1% | +7,1 | 87% / 82% |
-| 2026 (szept. végéig) | +144,0% | +136,7% | −7,4 | 85% / 83% |
-
-*(v6.x vételi kör)*
+| 2020 | +12,4% | +10,3% | −2,1 | 75% / 73% |
+| 2021 | −2,2% | −0,5% | +1,7 | 93% / 90% |
+| 2022 | +2,0% | +3,0% | +1,0 | 34% / 33% |
+| 2023 | +14,4% | +13,2% | −1,2 | 93% / 89% |
+| 2024 | +65,6% | +60,3% | −5,3 | 96% / 95% |
+| 2025 | −11,2% | −10,7% | +0,5 | 87% / 83% |
+| 2026 (okt. 1-ig) | +144,0% | +143,2% | −0,8 | 85% / 84% |
 
 ## Hosszabb időszakon: a kis számla büntetése egy nagy számlához képest (évi százalékpont)
 
@@ -61,35 +70,32 @@ Ugyanaz a mechanika, csak a számla mérete más:
 
 | kezdés | vételi kör | 2500 USD | 5000 USD | 10 000 USD | 20 000 USD |
 |---|---|---:|---:|---:|---:|
-| 2010-01 | v6.x | −1,4 | **−0,8** | −0,3 | −0,1 |
-| 2010-01 | 3N | −1,8 | **−0,8** | −0,2 | −0,2 |
-| 2015-01 | v6.x | −1,1 | **−0,7** | −0,5 | −0,1 |
-| 2015-01 | 3N | −1,4 | **−0,6** | −0,3 | −0,2 |
-| 2020-01 | v6.x | −7,4 (18 kihagyás) | +0,7 | +0,9 | +0,3 |
-| 2020-01 | 3N | −4,0 (9 kihagyás) | +1,0 | +0,5 | +0,7 |
+| 2010-01 | v6.x | −1,4 | **−0,7** | −0,3 | −0,1 |
+| 2010-01 | 3N | −1,4 | **−0,7** | −0,2 | −0,1 |
+| 2015-01 | v6.x | −1,6 (1 kihagyás) | **−1,0** | −0,4 | −0,1 |
+| 2015-01 | 3N | −2,0 (1 kihagyás) | **−0,9** | −0,4 | −0,1 |
+| 2020-01 | v6.x | −0,7 (2 kihagyás) | **−0,6** | −0,3 | 0,0 |
+| 2020-01 | 3N | −0,9 | **−1,4** | −0,2 | −0,1 |
 
-- **A rendszeres büntetés 5000 USD-nél évi ~0,6–0,8 pont.** A 2020-as kezdés ±1 pontos zaja ezt bármelyik irányba
-  elviheti. A külső −1,2 pont ezen a sávon belül van.
-- **10 000 USD-nél kb. a fele, 20 000 USD-nél gyakorlatilag eltűnik.**
-- **2500 USD alatt már nagyobb a baj:**
-  - a drága papírok nem férnek bele, és kimaradnak;
-  - a minimumdíj a tőke 1,4–1,6%-a évente.
+- **A büntetés 5000 USD-nél évi 0,6–1,4 pont,** átlagosan kb. 0,9. A külső −1,2 pont ezen belül van.
+- **10 000 USD-nél a harmada-fele, 20 000 USD-nél gyakorlatilag eltűnik.**
+- **2500 USD-nél a minimumdíj már a tőke 0,6–1,4%-a évente,** és néha egy drága papír sem fér a keretbe.
 
 ## Az okok
 
 1. **Minimumdíj.**
    - 5000 USD-nél minden megbízás eléri az 1 USD-s minimumot. Egy ~1700 USD-s pozíción ez 6 bp, egy félméretű
      ~850 USD-sen 12 bp.
-   - Évente ~45 megbízás (v6.x) vagy ~58 (3N) a tőke 0,56–0,69%-a; egy nagy számlán 0,06–0,08%.
+   - Évente ~45 megbízás (v6.x) vagy ~58 (3N) a tőke 0,57–0,74%-a; egy nagy számlán 0,06–0,08%.
    - A díj főleg a sok kis megbízásból jön: félméretes vétel, majd feltöltés, gyors ki-be. A 3N vételi kör több
      megbízást ad. A tartási határon belüli vétel ezt csökkenti, lásd `FORGAS.md`.
 2. **Egész darab: kevesebb befektetett tőke.**
    - Átlagosan a papíronkénti célérték néhány százaléka készpénzben marad. Drága papírnál ez sokkal több: egy ~1700
      USD-s keretbe 1 db 900 USD-s részvény fér.
-   - Az átlagos kitettség 5000 USD-nél 73–82%, nagy számlán 80–84%.
-   - Emelkedő piacon ez hozamba kerül, eséskor véd. Várhatóan évi néhány tized pont.
-3. **Súlyzaj.** A kerekítés miatt a 3 papír súlya nem egyenlő, és évente ±5–9 pontos, előjel nélküli eltérést okoz.
-   Hosszú távon kiátlagolódik, 6–7 éven még ±1 pont.
+   - Az átlagos kitettség 5000 USD-nél 78–83%, nagy számlán 80–84%.
+   - Emelkedő piacon ez hozamba kerül, eséskor véd. Átlagosan évi néhány tized pont.
+3. **Súlyzaj.** A kerekítés miatt a 3 papír súlya nem egyenlő. Ez évente jellemzően ±1–2 pontos eltérést okoz.
+   Egy drága, nagyot emelkedő papírnál több is lehet: 2024-ben az NVDA −3,3 pont.
 4. **A csúszás** (3 bp oldalanként) a számla méretétől független, évente 0,3–0,5%. Nagy számlán is ennyi.
 
 ## A szerver méretezése (egyezik a kis számla móddal)
@@ -104,7 +110,8 @@ Ugyanaz a mechanika, csak a számla mérete más:
 
 ## Mit jelent a te számládnak (5000 USD, lendulet)
 
-- **Számolj évi ~0,6–0,8 pont lemaradással egy nagy számlához képest.** Emellett a kerekítés miatt évente akár ±5–9
-  pontos véletlen eltérés is jöhet a backtesthez képest.
-- **A díj a tőke ~0,9%-a évente** (v6.x vételi kör), szinte mind minimumdíj.
+- **Számolj évi 0,6–1,4 pont (átlagosan ~0,9 pont) lemaradással egy nagy számlához képest.**
+- **A kerekítés miatt évente ±1–2 pont eltérés is jöhet a backtesthez képest.** Egy drága, nagyot emelkedő papírnál
+  ennél több.
+- **A díj a tőke ~0,6%-a, a csúszással együtt ~0,9%-a évente** (v6.x vételi kör). Szinte mind minimumdíj.
 - **10–20 ezer USD fölött a különbség elhanyagolható.**

@@ -98,14 +98,14 @@ def check_token_not_in_git() -> Result:
     rel = "bot/telegram.local.json"
     try:
         inside = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=ROOT, capture_output=True,
-                                text=True, timeout=20)
-        if inside.returncode != 0 or inside.stdout.strip() != "true":
+                                timeout=20)
+        if inside.returncode != 0 or inside.stdout.decode("utf-8", "replace").strip() != "true":
             return FIGY, "Telegram-token: a mappa nem git-munkapéldány, nem tudom ellenőrizni (a token maradjon helyi)"
         tracked = subprocess.run(["git", "ls-files", "--error-unmatch", rel], cwd=ROOT, capture_output=True,
-                                 text=True, timeout=20).returncode == 0
+                                 timeout=20).returncode == 0
         ignored = subprocess.run(["git", "check-ignore", "-q", rel], cwd=ROOT, capture_output=True,
                                  timeout=20).returncode == 0
-    except (OSError, subprocess.SubprocessError):
+    except Exception:
         return FIGY, "Telegram-token: a git nem futtatható, nem tudom ellenőrizni, hogy a token nincs-e a gitben"
     if tracked:
         return HIBA, f"Telegram-token: a {rel} a gitben van! Töröld a gitből (git rm --cached), és cserélj tokent"
@@ -114,29 +114,32 @@ def check_token_not_in_git() -> Result:
     return OK, f"Telegram-token: a {rel} nincs a gitben (.gitignore)"
 
 
-def check_data(srv, today: Optional[dt.date] = None) -> List[Result]:
+def load_spy(srv, use_ib: bool = True):
+    """A SPY napi gyertyái (a TWS-ből, ennek híján a Yahoo-ról); None, ha nem tölthető le."""
+    try:
+        data, _ = srv.load_prices([srv.BENCH], use_ib=use_ib)
+        return data.get(srv.BENCH)
+    except Exception:
+        return None
+
+
+def check_data(srv, today: Optional[dt.date] = None, spy=None) -> List[Result]:
+    """A SPY frissessége ugyanaz a mérce, mint a bot adatellenőrzésénél: a tegnapi (előző kereskedési napi) gyertya
+    kell, különben a bot aznap nem kereskedik."""
     out: List[Result] = []
     today = today or dt.datetime.now(idozites.NY).date()
-    try:
-        data, _ = srv.load_prices([srv.BENCH], use_ib=True)
-        df = data.get(srv.BENCH)
-    except Exception as e:
-        df = None
-        out.append((HIBA, f"SPY-adat: nem tölthető le ({srv._err(e)})"))
+    df = load_spy(srv) if spy is None else spy
     if df is not None and len(df):
         last = df.index[-1].date()
-        stale, d = 0, idozites.prev_trading_day(today)    # hány lezárt kereskedési nap hiányzik a végéről
-        while d > last and stale < 30:
-            stale += idozites.is_trading_day(d)
-            d -= dt.timedelta(days=1)
+        want = idozites.prev_trading_day(today)
         if len(df) < 400:
             out.append((HIBA, f"SPY-adat: csak {len(df)} nap (a piaci szabályhoz legalább 400 kell)"))
-        elif stale > 3:
-            out.append((HIBA, f"SPY-adat: az utolsó gyertya {last} - {stale} kereskedési napja nem frissült"))
+        elif last < want:
+            out.append((HIBA, f"SPY-adat: az utolsó gyertya {last}, a {want}-i hiányzik - a bot ma nem kereskedne"))
         else:
             out.append((OK, f"SPY-adat: {len(df)} nap, utolsó lezárt gyertya {last}"))
-    elif not out:
-        out.append((HIBA, "SPY-adat: nincs"))
+    else:
+        out.append((HIBA, "SPY-adat: nem tölthető le / nincs"))
     try:
         uni, src = srv.get_dynamic_universe()
         n = len(uni)
@@ -150,15 +153,21 @@ def check_data(srv, today: Optional[dt.date] = None) -> List[Result]:
     return out
 
 
-def check_market(srv) -> Result:
-    try:
-        m = srv.market_exit_state()
-    except Exception as e:
-        return HIBA, f"Piaci szabály: nem számolható ({srv._err(e)})"
+def check_market(srv, spy=None, tws: bool = True) -> Result:
+    """A piaci szabály állapota - csak olvas (nem írja a state/market_exit.json-t és a naplót)."""
     if not srv.CFG.market_exit:
         return FIGY, "Piaci szabály: a 2. lépcső (válságvédelem) KI van kapcsolva (IBKR_MARKET_EXIT=0)"
+    if spy is None:
+        spy = load_spy(srv, use_ib=tws)
+    if spy is None or not len(spy):
+        return ((HIBA, "Piaci szabály: nincs SPY-adat - ilyenkor a bot nem vesz") if tws else
+                (FIGY, "Piaci szabály: TWS nélkül nincs SPY-adat, nem ellenőrizhető"))
+    try:
+        m = srv.market_exit_state({srv.BENCH: spy}, record=False)
+    except Exception as e:
+        return HIBA, f"Piaci szabály: nem számolható ({srv._err(e)})"
     if not m.get("known"):
-        return HIBA, f"Piaci szabály: ISMERETLEN ({m.get('reason') or m.get('text')}) - ilyenkor a bot nem vesz"
+        return HIBA, f"Piaci szabály: ISMERETLEN ({m.get('warn') or 'kevés vagy elavult adat'}) - ilyenkor a bot nem vesz"
     return OK, srv.market_exit_text(m)
 
 
@@ -255,9 +264,10 @@ def run_checks(srv, cfg: Optional[dict], send: bool = True, tws: bool = True, se
     if tws:
         res.append(check_account(srv))
     res += check_telegram(cfg, send, sender, now)
+    spy = load_spy(srv, use_ib=tws)
     if tws:
-        res += check_data(srv, idozites.ny_date_of(now) if now else None)
-    res += [check_market(srv), check_kill(srv), check_profile(srv)]
+        res += check_data(srv, idozites.ny_date_of(now) if now else None, spy=spy)
+    res += [check_market(srv, spy, tws), check_kill(srv), check_profile(srv)]
     res += check_timing(now, task_query)
     res += check_dirs(srv, naplo)
     return res

@@ -58,12 +58,12 @@ Egész darab, IBKR Pro fix díj + 3 bp csúszás (`KISSZAMLA.md`):
 
 | időszak | vételi kör | megbízás / év | díj a tőke %-ában / év | csúszás / év | együtt |
 |---|---|---:|---:|---:|---:|
-| 2010-től | top-3N (v5.3) | 60 | 0,34% | 0,50% | 0,84% |
+| 2010-től | top-3N (v5.3) | 60 | 0,33% | 0,50% | 0,83% |
 | 2010-től | tartási határ (v6.0) | 53 | 0,31% | 0,39% | **0,70%** |
-| 2020-tól | top-3N (v5.3) | 58 | 0,69% | 0,49% | 1,18% |
-| 2020-tól | tartási határ (v6.0) | 45 | 0,56% | 0,32% | **0,88%** |
+| 2020-tól | top-3N (v5.3) | 58 | 0,74% | 0,48% | 1,22% |
+| 2020-tól | tartási határ (v6.0) | 45 | 0,57% | 0,34% | **0,91%** |
 
-A javítás a kis számla költségét évente kb. 0,15–0,3 ponttal csökkenti. 5000 USD-nél szinte minden megbízás
+A javítás a kis számla költségét évente kb. 0,1–0,3 ponttal csökkenti. 5000 USD-nél szinte minden megbízás
 minimumdíjas, ezért a kevesebb megbízás egyenesen kevesebb díj.
 
 ## Futtatás

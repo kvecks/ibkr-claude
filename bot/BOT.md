@@ -28,6 +28,10 @@ A bot minden New York-i kereskedési napon magától futtatja a szerver (`ibkr_m
    méretezéssel, mint a „vétel N”.
 5. **Hiányzó védő stopok pótlása:** ha egy pozíció mögött nincs stop, a bot beteszi.
 6. **Összefoglaló Telegramon**, napló a `bot/naplo/` mappába.
+7. **Zárás után:** ha ma megbízás ment ki, a bot a zárás után 5 percig vár (New York 16:05, általában 22:05
+   Budapesten). Ekkor a mai teljesüléseket díjjal a `bot/naplo/kotesek.csv`-be írja.
+   - A TWS a végrehajtásokat alapból csak a mai napra adja vissza, ezért ezt másnap már nem lehetne pótolni.
+   - A díjat az IB a teljesülés után külön küldi; a bot ezt a tényleges díjat rögzíti.
 
 A LOC megbízások **legkésőbb 15:45-ig** (rövidített napon 12:45-ig) mennek ki, és a mai záróáron teljesülnek. Ha az IB
 a LOC típust nem fogadja el, a bot 15:45-kor piacképes limittel küldi újra.
@@ -128,12 +132,13 @@ A Kronos-profilhoz kell a torch is, lásd az `ibkr_mcp_v5.py` fejlécét.
 
 **Heti jelentés** (a hét első futásakor, az előző hétről):
 - **Hozam:** a paper számla hozama az elmúlt héten és az indulás óta, a SPY mellett.
+  - Mindkettő az előző tőzsdenap záróáraiból számol (a futáskor a mai záró még nincs meg), mint a backtest.
 - **A szerver saját backtestje ugyanarra az időszakra:** `window_backtest` a bot indulási napjától, a szerver
   szabályaival.
 - **A különbség okai:**
   - kötési ár: a teljesülés a napi záróárhoz képest;
   - díj: a tényleges, a backtestbelihez mérve;
-  - ki nem teljesült LOC-megbízások;
+  - ki nem teljesült LOC-megbízások (csak azokról a napokról, amelyekről van zárás utáni rögzítés);
   - időzítés: a backtest havi periódusokban számol, a bot naponta dönt.
 - **Szabálykövetés:** piaci szabály, vészfék, védő stopok, beküldött megbízások.
 - **Pár hét alatt nem a hozam a mérce,** hanem hogy a bot a szabályok szerint működik-e.
@@ -152,7 +157,7 @@ powershell -ExecutionPolicy Bypass -File bot\telepites.ps1 -Torles        # elt�
 
 Opciók: `-Python "C:\...\python.exe"`, `-Ido 15:35`. A profilt nem itt, hanem a chatben, jelszóval állítod be.
 
-### 5. A gép ne aludjon el 15:30 és 22:00 között
+### 5. A gép ne aludjon el 15:30 és 22:15 között
 
 - *Gépház → Rendszer → Energiagazdálkodás:* alvás „Soha” (legalább hálózati tápról), vagy:
   ```
@@ -162,6 +167,11 @@ Opciók: `-Python "C:\...\python.exe"`, `-Ido 15:35`. A profilt nem itt, hanem a
 - A feladat `WakeToRun` beállítással fut, ezért a gép alvásból felébred. Ehhez a *Vezérlőpult → Energiagazdálkodási
   lehetőségek → Ébresztési időzítők engedélyezése* legyen bekapcsolva.
 - A TWS / Gateway alvás közben elveszti a kapcsolatot. Legegyszerűbb, ha a gép ebben az idősávban nem alszik.
+- **22:15-ig** azért, mert a bot a zárás után 5 percig vár, és csak utána rögzíti a teljesüléseket.
+  - Ha a gép előbb elalszik, a díjak hiányoznak a kötésnaplóból; a heti jelentés becsült díjjal számol, és jelzi, melyik
+    napról nincs rögzítés.
+  - Tartalék: ha a TWS Trade Log beállításában („Show trades for …”) több nap látszik, az API is több napot ad
+    vissza, és a bot másnap pótolja a kimaradt teljesüléseket.
 
 ### 6. Indulás előtti ellenőrzés
 
@@ -211,8 +221,9 @@ python bot_preflight.py --nincs-tws      # TWS / IB Gateway nélkül (port, szá
 
 ## Korlátok
 
-- **A LOC megbízás a záróáron teljesül,** ezért az eredményt a bot csak másnap látja. A teljesüléseket és az elsült
-  stopokat a következő napi összefoglaló sorolja fel.
+- **A LOC megbízás a záróáron teljesül,** ezért az eredményt a napi összefoglaló még nem tartalmazza.
+  - A bot a zárás után 5 perccel rögzíti a teljesüléseket.
+  - A következő napi összefoglaló sorolja fel őket, az elsült stopokkal együtt.
 - **Ha a LOC zárás nem teljesül** (a záróár a limit alatt van), a pozíció megmarad a mellé tett védő stoppal. Másnap
   a napi rutin újra eldönti, kell-e zárni.
 - **A `kronos` profillal** a rutin a Kronos-előrejelzések miatt percekig tarthat. A bot ezért a várakozás elején

@@ -291,7 +291,7 @@ class Sim:
         fees = 0.0
         small, slip = o.small, o.slip_bps / 1e4
         st = {"commission": 0.0, "slippage": 0.0, "orders": 0, "min_fee_orders": 0, "unaffordable": 0,
-              "unaffordable_names": [], "topup_too_small": 0}
+              "unaffordable_names": [], "unaffordable_exec": 0, "topup_too_small": 0}
         jspy = P.ci["SPY"]
         core_n = 0                                    # kis számla: az ETF-mag tényleges darabszáma
 
@@ -386,6 +386,8 @@ class Sim:
                         n = max(0.0, cash - max(1.0, 0.005 * n)) / (pa * (1 + slip))
                     n = int(n + 1e-9) if o.small_whole else n
                     if n <= 0 or n * pa < 1.0:
+                        if o.small_whole and pa > value and kind != "topup":
+                            st["unaffordable_exec"] += 1  # a döntés óta úgy drágult, hogy 1 db sem fér a keretbe
                         continue
                     f = fee_of(n, pa) + n * pa * slip
                     st["slippage"] += n * pa * slip
@@ -505,12 +507,13 @@ class Sim:
                             st["unaffordable_names"].append((str(dates[t].date()), P.cols[j], round(pa, 2),
                                                              round(fr * eq, 2)))
                             continue
-                        if o.small_whole:             # a kerekítés a döntésnél is látszik (mint a szerver javaslata)
-                            fr = int(fr * eq / pa) * pa / eq
+                    target = fr * eq                  # a végrehajtás ebből számol darabot (egyszer kerekít, élő áron)
+                    if small and o.small_whole:       # a keretben a kerekített érték (mint a szerver javaslata)
+                        fr = int(fr * eq / pa) * pa / eq
                     exposure += fr * eq
                     avail -= fr * eq
                     chosen.append(j)
-                    pend_buy.append((j, fr * eq, half_now, "half" if half_now else "buy"))
+                    pend_buy.append((j, target, half_now, "half" if half_now else "buy"))
             # félméret-mód: jó rezsimben feltöltés teljes méretre (topup_proposals)
             if c.regime_filter and c.regime_half and reg_ok and half and self.gate_ok(t) and not off_now:
                 for j in sorted(half):
@@ -532,7 +535,6 @@ class Sim:
                         if int(add / pa) < 1:         # egy darab sem fér bele: nincs feltöltés
                             st["topup_too_small"] += 1
                             continue
-                        add = int(add / pa) * pa
                     exposure += add
                     avail -= add
                     pend_buy.append((j, add, False, "topup"))

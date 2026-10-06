@@ -90,6 +90,7 @@ class FakeIB:
         self.market_open = market_open
         self.fill_buys, self.fill_sells = fill_buys, fill_sells
         self.reject_loc = reject_loc            # a LOC megbízástípust az IB elutasítja (a bot tartalék útvonalához)
+        self.executions_today = False           # True: a reqExecutions csak a mai napot adja (a TWS alapbeállítása)
         self.positions_: Dict[str, dict] = {}
         self._trades: List[Trade] = []
         self._fills: List[SimpleNamespace] = []
@@ -243,9 +244,12 @@ class FakeIB:
         if abs(new) < 1e-9:
             del self.positions_[k]
         self.cash -= sign * q * price * mult
+        eid = f"0001f4e8.{len(self._fills) + 1:08d}.01.01"
+        com = min(max(1.0, 0.005 * q), 0.01 * q * price) if c.secType == "STK" else 0.65 * q
         self._fills.append(SimpleNamespace(contract=c, execution=SimpleNamespace(
-            side="BOT" if sign > 0 else "SLD", shares=q, price=price, orderRef=t.order.orderRef,
-            orderId=t.order.orderId, time=dt.datetime.combine(self.today, dt.time(15, 50)))))
+            side="BOT" if sign > 0 else "SLD", shares=q, price=price, orderRef=t.order.orderRef, execId=eid,
+            orderId=t.order.orderId, time=dt.datetime.combine(self.today, dt.time(15, 50))),
+            commissionReport=SimpleNamespace(execId=eid, commission=com)))
         grp = getattr(t.order, "ocaGroup", "")
         if grp:                                        # OCA-csoport: a többi tag törlődik
             for o in self._trades:
@@ -304,7 +308,15 @@ class FakeIB:
                         ch.orderStatus.status = "Cancelled"
 
     def reqExecutions(self, flt=None):
-        return list(self._fills)
+        """Mint az ib_async: a reqExecutions új Fill-objektumokat ad üres díjjelentéssel (a valódi díj az ib.fills()
+        korábbi objektumain van). executions_today: csak a mai végrehajtások (a TWS alapbeállítása)."""
+        out = []
+        for f in self._fills:
+            if self.executions_today and f.execution.time.date() != self.today:
+                continue
+            out.append(SimpleNamespace(contract=f.contract, execution=f.execution,
+                                       commissionReport=SimpleNamespace(execId="", commission=0.0)))
+        return out
 
     def cancelOrder(self, order: Order):
         t = self._find(order)
