@@ -10,7 +10,8 @@ profilt sosem állítja át; ha nem lendulet, figyelmeztet. Indulás előtti ell
 
 Sorrend: a) napi rutin (a tegnapi záróárakból, mint a backtest) -> b) zárások (a védő stop törlésével / átméretezésével,
 mint a prepare_close_position) -> c) vételek és feltöltések (bracket: LOC vétel + GTC védő stop) -> a hiányzó védő
-stopok pótlása -> összefoglaló Telegramon.
+stopok pótlása -> összefoglaló Telegramon -> ha ment ki megbízás: a zárás után 5 perccel (16:05 ET) a teljesülések
+rögzítése díjjal (bot/naplo/kotesek.csv; a TWS a végrehajtásokat alapból csak a mai napra adja vissza).
 Megbízások: limit-on-close (LOC), legkésőbb a zárás előtt 15 perccel (15:45 ET); ha a LOC nem megy, piacképes limit
 a határidőkor. Minden vétel ugyanazon a kockázati kapun (risk_check_buy) és limiteken megy át, mint a chatben.
 

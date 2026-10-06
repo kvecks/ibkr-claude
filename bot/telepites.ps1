@@ -1,7 +1,9 @@
 ﻿<#
   IBKR paper bot - Windows Feladatütemező (Task Scheduler) beállítása.
   Hétköznaponként 15:35-kor (a gép helyi, budapesti ideje szerint) elindítja a botot; a bot maga vár a New York-i
-  15:40-ig (rövidített napon 12:40), lefut, Telegramon összefoglalót küld, és kilép. Ünnepnapon azonnal kilép.
+  15:40-ig (rövidített napon 12:40), lefut, és Telegramon összefoglalót küld. Ha ment ki megbízás, a zárás után 5 percig
+  vár (New York 16:05, általában 22:05 Budapesten), rögzíti a teljesüléseket, és csak utána lép ki. Ünnepnapon azonnal
+  kilép.
 
   Futtatás (PowerShell, a repó mappájából):
       powershell -ExecutionPolicy Bypass -File bot\telepites.ps1 -DryRun     # az első 2-3 napra: próbaüzem
@@ -50,7 +52,7 @@ if ($DryRun) { $botArgs += " --dry-run" }
 $action = New-ScheduledTaskAction -Execute $Python -Argument $botArgs -WorkingDirectory (Split-Path -Parent $botDir)
 $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At $Ido
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -DontStopIfGoingOnBatteries `
-    -AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 7) -MultipleInstances IgnoreNew
+    -AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 8) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $Nev -Action $action -Trigger $trigger -Settings $settings `
     -Description "IBKR paper bot (csak paper számla). Bot mappa: $botDir" -Force | Out-Null
 
