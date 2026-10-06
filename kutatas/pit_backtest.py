@@ -171,6 +171,9 @@ class Opts:
                                            # és a kerekítés hatásának szétválasztásához)
     record: Optional[frozenset] = None     # konzisztencia-teszt: ezeken a napokon (index) rögzíti a döntés előtti állapotot és a
                                            # döntést (Sim.snaps[t]: tőke, készpénz, pozíciók, félméretesek, zárás, vétel)
+    score: Optional[np.ndarray] = None     # saját rangsor-pontszám [nap, papír] a nyers 12-1 momentum helyett (nagyobb =
+                                           # előbb); a vétel és a rangsor-alapú zárás is ezt használja (lásd ejszakai.py)
+    cols_mask: Optional[np.ndarray] = None  # részuniverzum: csak ezek a papírok (oszlopok) vehetők (robusztussági teszt)
     entry_pool: str = "lim"                # lim (v6.0, mint a napi rutin): csak a tartási határon belülről vesz (forduló napján
                                            # top-N, egyébként top-2N); 3N: a v5.3-ig használt top-3N vételi kör
                                            # határon belülről (top-N a forduló napjain, egyébként top-2N)
@@ -199,7 +202,9 @@ class Sim:
     def __init__(self, P: Panel, c, o: Opts):
         self.P, self.c, self.o = P, c, o
         self.U = P.universe_mask(o.universe)
-        self.score = P.MOM if c.signal == "mom" else P.RAM
+        if o.cols_mask is not None:
+            self.U = self.U & np.asarray(o.cols_mask, dtype=bool)[None, :]
+        self.score = o.score if o.score is not None else (P.MOM if c.signal == "mom" else P.RAM)
         self.gate_cache = {}
         self.mc_cache = {}
         self.snaps = {}
