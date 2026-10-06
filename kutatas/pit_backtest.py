@@ -24,6 +24,7 @@ import os
 import sys
 import tempfile
 import time
+import warnings
 import zlib
 from pathlib import Path
 from typing import Optional, Tuple
@@ -88,8 +89,9 @@ def _ffill(a: np.ndarray, limit=None) -> np.ndarray:
 
 
 class Panel:
-    def __init__(self, d=None):
-        P, meta = pit_adat.load(d)
+    def __init__(self, d=None, arrays=None):
+        """d: a PIT-adat mappája; arrays: (tömbök, meta) közvetlenül (pl. szintetikus adat a konzisztencia-teszthez)."""
+        P, meta = arrays if arrays is not None else pit_adat.load(d)
         self.dates = pd.DatetimeIndex(P["dates"])
         self.cols = list(P["cols"])
         self.ci = {c: k for k, c in enumerate(self.cols)}
@@ -121,8 +123,10 @@ class Panel:
         self.spy = self.last[:, j]
         self.regime = (spy > spy.rolling(200).mean()).to_numpy()
         # dollárforgalom-küszöb: ma 20 M USD (a szerver beállítása); régebben ugyanannyi a tagok mediánjához mérve
-        med = np.array([np.nanmedian(self.DV20[t, self.member[t]]) if self.member[t].any() else np.nan
-                        for t in range(len(self.dates))])
+        with warnings.catch_warnings():               # a legelső napokon még nincs 20 napos forgalmi átlag
+            warnings.simplefilter("ignore", RuntimeWarning)
+            med = np.array([np.nanmedian(self.DV20[t, self.member[t]]) if self.member[t].any() else np.nan
+                            for t in range(len(self.dates))])
         self.dv_thr = np.minimum(20e6, 0.0695 * pd.Series(med).ffill().bfill().to_numpy())
 
     def universe_mask(self, kind: str) -> np.ndarray:
@@ -165,6 +169,8 @@ class Opts:
     slip_bps: float = 3.0
     small_whole: bool = True               # kis számla: egész darab (False: tört darab, de IBKR-díjjal - a díjhatás
                                            # és a kerekítés hatásának szétválasztásához)
+    record: Optional[frozenset] = None     # konzisztencia-teszt: ezeken a napokon (index) rögzíti a döntés előtti állapotot és a
+                                           # döntést (Sim.snaps[t]: tőke, készpénz, pozíciók, félméretesek, zárás, vétel)
     entry_pool: str = "lim"                # lim (v6.0, mint a napi rutin): csak a tartási határon belülről vesz (forduló napján
                                            # top-N, egyébként top-2N); 3N: a v5.3-ig használt top-3N vételi kör
                                            # határon belülről (top-N a forduló napjain, egyébként top-2N)
@@ -196,6 +202,7 @@ class Sim:
         self.score = P.MOM if c.signal == "mom" else P.RAM
         self.gate_cache = {}
         self.mc_cache = {}
+        self.snaps = {}
 
     # ---------- segédfüggvények
     def stop_for(self, px, atr_v):
@@ -529,10 +536,16 @@ class Sim:
                     exposure += add
                     avail -= add
                     pend_buy.append((j, add, False, "topup"))
+            if o.record is not None and t in o.record:
+                self.snaps[t] = {"eq": eq, "cash": cash, "lots": [dict(L_) for L_ in lots], "half": sorted(half),
+                                 "core_sh": core_sh, "exits": sorted(pend_exit), "buys": list(pend_buy),
+                                 "off": bool(off_now), "reg_ok": reg_ok, "rot_day": bool(rot_day),
+                                 "blocked": bool(blocked), "lim": lim}
         sl = slice(t0, t1 + 1)
         eqs = pd.Series(eq_curve[sl], index=dates[sl])
         return {"equity": eqs, "expo": pd.Series(expo_curve[sl], index=dates[sl]),
-                "npos": pd.Series(npos_curve[sl], index=dates[sl]), "trades": trades, "fees": fees, "stats": st}
+                "npos": pd.Series(npos_curve[sl], index=dates[sl]), "trades": trades, "fees": fees, "stats": st,
+                "snaps": self.snaps}
 
 
 def metrics(eq: pd.Series) -> dict:

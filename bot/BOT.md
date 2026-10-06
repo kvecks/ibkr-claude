@@ -123,6 +123,22 @@ A Kronos-profilhoz kell a torch is, lásd az `ibkr_mcp_v5.py` fejlécét.
 
 **Azonnali jelzés:** hiba, elérhetetlen TWS, veszteségfék, vészfék, adatprobléma, nem paper számla.
 
+**Heti jelentés** (a hét első futásakor, az előző hétről):
+- **Hozam:** a paper számla hozama az elmúlt héten és az indulás óta, a SPY mellett.
+- **A szerver saját backtestje ugyanarra az időszakra:** `window_backtest` a bot indulási napjától, a szerver
+  szabályaival.
+- **A különbség okai:**
+  - kötési ár: a teljesülés a napi záróárhoz képest;
+  - díj: a tényleges, a backtestbelihez mérve;
+  - ki nem teljesült LOC-megbízások;
+  - időzítés: a backtest havi periódusokban számol, a bot naponta dönt.
+- **Szabálykövetés:** piaci szabály, vészfék, védő stopok, beküldött megbízások.
+- **Pár hét alatt nem a hozam a mérce,** hanem hogy a bot a szabályok szerint működik-e.
+- **Forrás:**
+  - `bot/naplo/kotesek.csv`: minden teljesülés díjjal;
+  - a napi állapotfájlok (`bot/naplo/ÉÉÉÉ-HH-NN.json`);
+  - a számlaérték-napló (`bot/naplo/allapot.json`).
+
 ### 4. Feladatütemező
 
 ```
@@ -155,6 +171,7 @@ Opciók: `-Profil lendulet|momentum|mag|kronos`, `-Python "C:\...\python.exe"`, 
 - **Napló:**
   - `bot/naplo/ÉÉÉÉ-HH-NN.log`: a futás részletei;
   - `bot/naplo/donesek.csv`: döntési tábla (dátum, a rangsor eleje, javaslat, beküldött megbízás, teljesülés, ár, ok).
+  - `bot/naplo/kotesek.csv`: a teljesülések díjjal (a heti jelentés kötési ár / díj elemzéséhez).
 - **Chat és bot együtt:**
   - Ugyanazt az állapotot használják: napi tradeszám, vészfék, félméretes pozíciók, csúcsérték.
   - A bot megbízásai a chatből is láthatók és törölhetők (`status`, `cancel_order`), mert ugyanazzal az IB-ügyfélazonosítóval

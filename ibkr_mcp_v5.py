@@ -3147,14 +3147,16 @@ def _live_period(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], closes:
 
 def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], months: int = 1,
                     equity_usd: float = 100_000.0, lag: Optional[int] = None, context: bool = True,
-                    cfg: Optional[Config] = None, kronos_fn=None) -> dict:
+                    cfg: Optional[Config] = None, kronos_fn=None, start: Optional[dt.date] = None) -> dict:
     """Az elmúlt N hónap (N × 21 kereskedési nap) visszamérése a legutolsó lezárt napig, két változatban:
       1) 'jel': top-N egyenlő súllyal, 100%-ban befektetve, havi újrasúlyozással;
       2) 'szerver': a szerver szabályaival (félméret védekező rezsimben, vételi kör a tartási határon belül, szektor-
          és korrelációs limit, méretezés, vészstop, költségek) a megadott számlamérettel.
     A jel az i. nap záróárán születik, a belépés az (i+lag). nap záróárán, a kilépés a következő újrasúlyozáskor
     (az utolsó periódusban a legutolsó lezárt napon). Minden döntés csak az adott napig ismert adatot használja.
-    kronos_fn(nap, szimbólumok) -> {szimbólum: előrejelzés}: a 'kronos' profilhoz (csak az adott napig ismert adatból)."""
+    kronos_fn(nap, szimbólumok) -> {szimbólum: előrejelzés}: a 'kronos' profilhoz (csak az adott napig ismert adatból).
+    start: ha meg van adva, az első belépés ezen a napon (vagy az utána következő kereskedési napon) van, és a havi
+    periódusok innen indulnak a legutolsó lezárt napig (a paper bot heti jelentéséhez: ugyanaz az időszak)."""
     cf = cfg or CFG
     lag = cf.exec_lag_days if lag is None else int(lag)
     months = int(max(1, min(int(months), 46)))
@@ -3171,6 +3173,12 @@ def window_backtest(data: Dict[str, pd.DataFrame], sectors: Dict[str, str], mont
     vols = pd.DataFrame({s: data[s]["volume"] for s in syms}).reindex(idx)
     T = len(idx) - 1
     first_sig = T - lag - reb * months
+    if start is not None:
+        a0 = int(idx.searchsorted(pd.Timestamp(start)))
+        if a0 >= T:
+            return {"ok": False, "reason": f"a kezdőnap ({start}) után még nincs lezárt kereskedési nap"}
+        first_sig = a0 - lag
+        months = max(1, int(math.ceil((T - a0) / reb)))
     if first_sig < 253:
         return {"ok": False, "reason": f"kevés történeti adat ({len(idx)} nap) egy {months} hónapos ablakhoz"}
     score = (closes.shift(21) / closes.shift(252) - 1).replace([np.inf, -np.inf], np.nan)
