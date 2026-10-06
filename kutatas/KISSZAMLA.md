@@ -1,7 +1,7 @@
 # Kis számla realitása (v6.2)
 
-*2026-10-06 (javítva a független átnézés nyomán); kód: `kutatas/kisszamla.py` (a `pit_backtest.Opts(small=True)` módja); nyers eredmény:
-`kutatas/kisszamla_eredmeny.csv`*
+*2026-10-06 (javítva a független átnézés nyomán); kód: `kutatas/kisszamla.py` (a `pit_backtest.Opts(small=True)`
+módja); nyers eredmény: `kutatas/kisszamla_eredmeny.csv`*
 
 ## Mit modellez a kis számla mód
 
@@ -27,7 +27,7 @@
 | díj + csúszás a tőke %-ában évente, 5000 USD | ~1,2% | **1,22%** (0,74 + 0,48) | 0,91% (0,57 + 0,34) |
 | minimumdíjas megbízás, 5000 USD | „főleg” | **100%** | **100%** |
 | túl drága jelölt miatt kihagyott vétel, 5000 USD | 0 | **0** | **0** |
-| kis számla, 10 000 USD | „eltűnik a különbség” | 25,7% (−0,15 pont) | 25,2% (−0,26 pont) |
+| kis számla, 10 000 USD | „eltűnik a különbség” | 25,7% (−0,15 pont a nagy számlához) | 25,2% (−0,26 pont) |
 
 **Minden pont egyezik:**
 - az alap (25,4%);
@@ -44,15 +44,16 @@
 - **A hiba:** a motor kétszer kerekített.
   - Egyszer a döntéskor, a döntés napi áron egész darabra.
   - Egyszer a végrehajtáskor, a végrehajtás napi áron.
-  - Ha a papír a kettő között drágult, eggyel kevesebb darab ment, mint amennyi a keretbe fért. Az átlagos kitettség
-    így 73% lett a helyes 78% helyett.
+  - Ha a papír a kettő között drágult, (jellemzően) eggyel kevesebb darab ment, mint amennyi a keretbe fért. Az
+    átlagos kitettség így 73% lett a helyes 78% helyett.
   - Ezen az egy pályán ez véletlenül javított a hozamon (a frissen drágult papírból kevesebbet vett), de nem a kis
     számla tulajdonsága.
 - **Most:** a döntés a kerekítetlen célértéket adja tovább, és csak a végrehajtás kerekít, egyszer, az élő áron. A
   szerver és a bot is így számol.
 
-**Évente (v6.x vételi kör):** a kis számla a legtöbb évben 1–2 ponttal marad le. 2024-ben 5,3 ponttal, ebből 3,3 pont
-az NVDA: a 2024. júniusi split előtt 480–1200 USD-be került, és egy 1700 USD-s keretbe csak 1–3 darab fért belőle.
+**Évente (v6.x vételi kör):** a különbség a legtöbb évben ±2 ponton belül van, és az előjele váltakozik: 4 évben
+lemaradás, 3 évben előny. A kivétel 2024: −5,3 pont, ebből 3,3 pont az NVDA. Az NVDA a 2024. júniusi split előtt
+480–1200 USD-be került, ezért egy 1700 USD-s keretbe csak 1–3 darab fért belőle.
 
 | év | 1 M USD | 5000 USD | különbség | kitettség 1 M / 5000 USD |
 |---|---:|---:|---:|---|
