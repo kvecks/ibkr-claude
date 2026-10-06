@@ -212,10 +212,10 @@ def check_timing(now: Optional[dt.datetime] = None, task_query: Optional[Callabl
             out.append((OK, f"Időzítés: ma ({ny_day}) nincs kereskedés (hétvége vagy amerikai ünnep)"))
     else:
         out.append((HIBA, "Időzítés: a következő 10 napban nincs tőzsdenap a naptár szerint"))
-    if not (dt.time(15, 30) <= bud.time() <= dt.time(22, 0)):
-        out.append((OK, f"Gép ideje: {bud:%H:%M} Budapest (a bot 15:30 és 22:00 között fut; most a sávon kívül)"))
+    if not (dt.time(15, 30) <= bud.time() <= dt.time(22, 15)):     # 22:15: a zárás utáni rögzítéssel együtt
+        out.append((OK, f"Gép ideje: {bud:%H:%M} Budapest (a bot 15:30 és 22:15 között fut; most a sávon kívül)"))
     else:
-        out.append((OK, f"Gép ideje: {bud:%H:%M} Budapest (a bot működési sávjában: 15:30-22:00)"))
+        out.append((OK, f"Gép ideje: {bud:%H:%M} Budapest (a bot működési sávjában: 15:30-22:15)"))
     has = (task_query or query_task)()
     if has is None:
         out.append((OK, "Feladatütemező: nem Windows - a feladatot itt nem ellenőrzöm"))
