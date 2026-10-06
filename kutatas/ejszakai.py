@@ -113,6 +113,9 @@ def met(eq: pd.Series, a=None, b=None) -> dict:
         e = e[e.index >= pd.Timestamp(a)]
     if b:
         e = e[e.index <= pd.Timestamp(b)]
+    if len(e) < 60:                                     # az időszakban nincs (elég) adat, pl. későbbi kezdésnél
+        return {"CAGR": float("nan"), "MaxDD": float("nan"), "Sharpe": float("nan"), "Calmar": float("nan"),
+                "szorzo": float("nan")}
     e = e / e.iloc[0]
     m = pb.metrics(e)
     return {"CAGR": m["CAGR"], "MaxDD": m["MaxDD"], "Sharpe": m["Sharpe"],
