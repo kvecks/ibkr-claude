@@ -21,6 +21,8 @@
   - A teljes időszakos különbséget a bootstrap nem tudja megkülönböztetni a véletlentől: a 90%-os sáv −2,4 és +9,4
     pont között van.
   - A legnagyobb visszaesés javulása 1 vagy 5 napos jel-késéssel eltűnik.
+  - A független reprodukció szerint a −41%-os visszaesés a holtversenyek ábécérendű feloldásán múlik. Más szabállyal
+    −42% és −51% között szór (14. szakasz).
 
 | | feltétel | eredmény | |
 |---|---|---|---|
@@ -246,7 +248,62 @@ egyikből jön (`python kutatas/ejszakai.py --diagnozis`):
 
 ## 14. Független reprodukció
 
-*(lásd lent)*
+Egy második ágens a specifikációból, ennek a kódnak az olvasása nélkül újraírta a jelet. Pandas gördülő összeggel
+dolgozott, és ezt egy numpy-változattal, valamint 3036 véletlen cellán nyers ciklussal is ellenőrizte.
+
+**A fő számok napra pontosan egyeznek:**
+- mostani: 22,82% / −49,58% / 0,76; C: 26,23% / −41,43% / 0,86;
+- félidők: 27,68% → 35,44%, illetve 18,91% → 19,23%.
+
+**Fama–MacBeth** (344 hónap, átlagosan 420 papír), az éjszakai együttható:
+- 1998–2026: −0,050%/hó (t = −0,87);
+- 1998–2009: −0,026 (t = −0,27);
+- 2010–2026: −0,067 (t = −0,97);
+- egyedüli magyarázóként: +0,010 (t = 0,13).
+
+Öt éves blokkokban az előjel váltakozik, és egyik blokkban sem éri el az |t| az 1,7-et.
+
+**Új megállapítások, amelyek tovább gyengítik a C-t:**
+1. **A legnagyobb visszaesés javulása a holtversenyek feloldásán múlik.**
+   - A pontszám két egész rang átlaga, ezért gyakori a pontos egyezés: a 3./4. hely határán a napok 10,9%-ában, a
+     6./7. helynél 11,6%-ában.
+   - A motor ilyenkor az oszlopsorrend, vagyis a ticker ábécérendje szerint választ.
+   - 8 másik feloldási szabállyal (12-1 vagy éjszakai rang szerint, fordított ábécé, 5 véletlen sorrend) az évi hozam
+     25,8–27,2%, de a legnagyobb visszaesés −42,3% és −50,9% között szór. A 2010–2026-os hozam 18,0–19,8%, a
+     mostanié 18,9%.
+   - A −41,4% tehát az ábécérend véletlen terméke. Ezzel a K2 sem robusztus.
+2. **Szűk súlycsúcs.** 0 / 0,2 / 0,35 / 0,5 / 0,65 / 0,8 / 1 éjszakai súllyal:
+   - évi hozam: 22,8 / 23,5 / 24,9 / 26,2 / 21,3 / 21,6 / 22,3%;
+   - legnagyobb visszaesés: −49,6 / −51,0 / −51,0 / −41,4 / −52,9 / −56,6 / −55,1%.
+3. **Néhány év és ügylet viszi.**
+   - A C végső vagyona 2,25-szöröse a mostaninak (log-különbség +0,81). Ebből +0,77 1997–2009-ből jön, ezen belül
+     2006 és 2007 egyedül +0,64.
+   - Például a VLO 2006-ban +165%-ot hozott a C-ben, +32%-ot a mostaniban.
+   - 1999-ben viszont a C 80 ponttal maradt le.
+4. **A napi hozamkülönbség nem szignifikáns:**
+   - teljes időszak: +2,1%/év, Newey–West t = 0,68;
+   - 1997–2009: +4,9%/év (t = 0,97);
+   - 2010–2026: 0,0%/év.
+5. **Adatminőségi zavaró tényező.** 1997–2001-ben „kitöltő” nyitóár (= előző záró) a napok
+   - 11,5%-ában volt a C vételeinél;
+   - 21,2%-ában a rangsor-halmazban;
+   - 17,7%-ában a mostani stratégia vételeinél.
+
+   A C tehát pont abban az időszakban billen a tisztább nyitóár-adatú papírok felé, amelyikből a többlete jön.
+6. **Kontroll a 12-1-gyel azonos rangkorrelációjú zajjal** (60 változat): átlag 11,4%, maximum 19,9%, egyik sem éri el
+   a mostanit.
+   - Az éjszakai jel tehát nem ártalmatlan zaj: nagyrészt ugyanazokat a top-momentum papírokat választja.
+   - Ez a kontroll azonban nem tudja szétválasztani a valódi többletinformációt attól, hogy a rangsor tetején az
+     éjszakai jel szorosabban együtt mozog a 12-1-gyel.
+7. **Előretekintés nincs.** A kezdőhónap 1997-en belüli eltolása sem változtat érdemben.
+
+**Adathibák a PIT-adatban:**
+- A hibákat a panelben ellenőriztem:
+  - PBG, 2001-12-04/05: kétszer rögzített split, ami hamis +102%-os ugrást ad a korrigált árban;
+  - EXPE, 2011-12-21: hibás spin-off-korrekció, hamis −25%;
+  - JCI, 2007-07-02: hamis −45%.
+- A két stratégiát egyformán érintik (a PBG-t mindkettő ugyanúgy vette), így a C-ítéletet nem változtatják.
+- A mostani `lendulet` számait viszont kis mértékben szennyezik. Külön feladatként érdemes javítani.
 
 ## Mit tanultunk
 
