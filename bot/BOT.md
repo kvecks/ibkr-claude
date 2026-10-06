@@ -14,8 +14,11 @@ A bot minden New York-i kereskedési napon magától futtatja a szerver (`ibkr_m
    - A New York-i 15:40 általában 21:40 Budapesten. Évente kb. 3 hétig (március közepe–vége, valamint
      október utolsó hete) 20:40, mert az USA és az EU nem ugyanakkor áll át nyári időre.
 2. **Napi rutin a tegnapi záróárakból,** mint a backtest: rezsim, momentum-rangsor, javaslatok, zárási javaslatok.
-   - A bot saját profillal fut (`--profil`, alap: `lendulet`).
-   - A chat mentett profilját és „javaslatok” listáját nem írja felül.
+   - A bot a szerver **aktív profiljával** fut: amit a chatben jelszóval beállítottál (`set_risk_profile`). Tervezve:
+     `lendulet`.
+   - A bot a profilt sosem állítja át. Ha nem `lendulet`, Telegramon és a napi összefoglalóban figyelmeztet; a
+     `python bot_preflight.py` is jelzi.
+   - A chat „javaslatok” listáját nem írja felül.
 3. **Zárások:** limit-on-close (LOC) SELL, limit az aktuális ár −3%.
    - Előtte törli vagy átméretezi a régi védő stopot, ahogy a `prepare_close_position` is.
    - A LOC mellé ugyanazon az áron új GTC védő stopot tesz, egy **OCA-csoportban**: ha a LOC teljesül, az IB a stopot
@@ -147,7 +150,7 @@ powershell -ExecutionPolicy Bypass -File bot\telepites.ps1                # utá
 powershell -ExecutionPolicy Bypass -File bot\telepites.ps1 -Torles        # eltávolítás
 ```
 
-Opciók: `-Profil lendulet|momentum|mag|kronos`, `-Python "C:\...\python.exe"`, `-Ido 15:35`.
+Opciók: `-Python "C:\...\python.exe"`, `-Ido 15:35`. A profilt nem itt, hanem a chatben, jelszóval állítod be.
 
 ### 5. A gép ne aludjon el 15:30 és 22:00 között
 
@@ -159,6 +162,34 @@ Opciók: `-Profil lendulet|momentum|mag|kronos`, `-Python "C:\...\python.exe"`, 
 - A feladat `WakeToRun` beállítással fut, ezért a gép alvásból felébred. Ehhez a *Vezérlőpult → Energiagazdálkodási
   lehetőségek → Ébresztési időzítők engedélyezése* legyen bekapcsolva.
 - A TWS / Gateway alvás közben elveszti a kapcsolatot. Legegyszerűbb, ha a gép ebben az idősávban nem alszik.
+
+### 6. Indulás előtti ellenőrzés
+
+```
+python bot_preflight.py                  # minden pontra egy sor: OK / FIGY. / HIBA; Telegram-tesztüzenettel
+python bot_preflight.py --nincs-uzenet   # tesztüzenet nélkül
+python bot_preflight.py --nincs-tws      # TWS / IB Gateway nélkül (port, számla és élő adat kimarad)
+```
+
+- **Paper port és számla:** 7497 vagy 4002, és `DU` kezdetű számla.
+- **Telegram:**
+  - megvan-e a token és a chat-azonosító;
+  - a tesztüzenet csak a beállított chatre megy ki;
+  - a bot nem olvas és nem válaszol bejövő üzenetre;
+  - a token nincs a gitben.
+- **Adat:** SPY- és S&P 500 tagsági adat.
+- **Állapot:** a piaci szabály és a vészfék.
+- **Profil:** az aktív profil (figyelmeztet, ha nem `lendulet`).
+- **Időzítés:** a mai vagy a következő tőzsdenap, rövidített nap, a Feladatütemező feladata.
+- **Mappák és lemezhely:** a naplómappák írhatók, és van szabad hely.
+- **Kilépési kód:** 1, ha van HIBA. Ilyenkor a botot ne indítsd.
+
+### Tesztek és CI
+
+- Minden pushnál a GitHub Actions lefuttatja az összes tesztet (`.github/workflows/tesztek.yml`).
+  - Hálózat és titkos kulcs nélkül, a hamis IB-vel.
+  - A Telegram-token és a jelszó soha nem kerül a repóba vagy a CI-ba.
+- Helyben: `pip install -r requirements-test.txt`, majd `python -m pytest`.
 
 ## Napi használat
 

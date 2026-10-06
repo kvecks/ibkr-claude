@@ -1,0 +1,11 @@
+# A tesztekhez (CI és helyi futtatás): pip install -r requirements-test.txt
+# A torch (Kronos) szándékosan nincs benne: a Kronos-tesztek nélküle a "nem elérhető" ágat ellenőrzik.
+numpy>=2.0
+pandas>=2.2
+pytest>=8.0
+ib_async>=1.0
+mcp>=1.10
+yfinance>=0.2.50
+tzdata>=2024.1
+reportlab>=4.0
+matplotlib>=3.8

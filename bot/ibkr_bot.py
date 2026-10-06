@@ -5,6 +5,9 @@ Futás (a Windows Feladatütemező hétköznap 15:35-kor, budapesti idő szerint
   python bot/ibkr_bot.py --dry-run    PRÓBAÜZEM: mindent kiszámol, de semmit nem küld be; a tervet Telegramon küldi
   python bot/ibkr_bot.py --most       nem vár a célidőig (kézi próba; a beküldési határidő ekkor is él)
 
+Profil: a szerver aktív profilja - amit a felhasználó a chatben jelszóval beállított (tervezve: lendulet). A bot a
+profilt sosem állítja át; ha nem lendulet, figyelmeztet. Indulás előtti ellenőrzés: python bot_preflight.py
+
 Sorrend: a) napi rutin (a tegnapi záróárakból, mint a backtest) -> b) zárások (a védő stop törlésével / átméretezésével,
 mint a prepare_close_position) -> c) vételek és feltöltések (bracket: LOC vétel + GTC védő stop) -> a hiányzó védő
 stopok pótlása -> összefoglaló Telegramon.
@@ -45,6 +48,7 @@ NAPLO = HERE / "naplo"
 STOP_FILE = HERE / "STOP"
 LOCK_FILE = HERE / "bot.lock"
 PAPER_PORTS = {7497, 4002}
+EXPECTED_PROFILE = "lendulet"     # a paper bot tervezett profilja (a felhasználó jelszóval állítja be; a bot nem vált)
 MAX_ORDERS = 10                    # naponta legfeljebb ennyi zárás + vétel (a pótolt védő stop nem számít bele;
                                    # egy bracket - vétel + védő stop - egy megbízásnak számít)
 MAX_BUY_FRAC = 1.00                # a napi vételek összértéke legfeljebb a számla 100%-a
@@ -68,24 +72,37 @@ class BotAbort(Exception):
 # betöltés, napló, zár
 # ---------------------------------------------------------------------------------------------------------------
 
-def load_server(profile: str):
-    """A szerver betöltése könyvtárként. A chat mentett profilját NEM írja felül (csak a memóriában vált)."""
+def load_server():
+    """A szerver betöltése könyvtárként. A bot a szerver AKTÍV profiljával fut: amit a felhasználó a chatben
+    jelszóval beállított (state/profile.json), ennek híján az IBKR_RISK_PROFILE / az alapértelmezett. A bot a profilt
+    sosem állítja át; ha nem a tervezett 'lendulet', figyelmeztet (Telegram, napi összefoglaló, bot_preflight.py)."""
     os.environ.pop("IBKR_ALLOW_LIVE", None)               # éles mód nincs: ezt a kapcsolót a bot nem veszi figyelembe
     spec = importlib.util.spec_from_file_location("ibkr_srv_bot", ROOT / "ibkr_mcp_v5.py")
     srv = importlib.util.module_from_spec(spec)
     sys.modules["ibkr_srv_bot"] = srv
     spec.loader.exec_module(srv)
-    return configure_server(srv, profile)
+    return configure_server(srv)
 
 
-def configure_server(srv, profile: str):
-    name = srv._norm_profile(profile)
-    if not name:
-        raise BotAbort(f"ismeretlen IBKR_BOT_PROFILE: {profile!r} (mag | momentum | lendulet | kronos)")
-    srv._sync_profile_from_file = lambda: None            # a chat profilváltása ne írja át a bot profilját
-    srv.apply_profile(name)
+def configure_server(srv, profile: Optional[str] = None):
+    """profile: CSAK a tesztekhez (memóriában vált, a profilfájlt nem írja). Élesben None: az aktív profil marad."""
+    if profile is not None:
+        name = srv._norm_profile(profile)
+        if not name:
+            raise BotAbort(f"ismeretlen profil: {profile!r} (mag | momentum | lendulet | kronos)")
+        srv._sync_profile_from_file = lambda: None
+        srv.apply_profile(name)
     srv.PROPOSALS_FILE = NAPLO / "javaslatok.json"        # a chat „vétel N” javaslatait ne írja felül
     return srv
+
+
+def profile_warning(srv) -> str:
+    """'' ha az aktív profil a tervezett (lendulet); különben a figyelmeztetés szövege."""
+    name = srv.CFG.risk_profile
+    if name == EXPECTED_PROFILE:
+        return ""
+    return (f"az aktív profil '{name}', a bot a '{EXPECTED_PROFILE}' profilra van tervezve. A bot a profilt nem "
+            f"állítja át: ha a '{EXPECTED_PROFILE}' kell, a chatben válts rá jelszóval (set_risk_profile)")
 
 
 class _Mask(logging.Filter):
@@ -656,6 +673,14 @@ class Bot:
             raise BotAbort(f"a számla nem érhető el: {plan.get('ctx_err')}")
         self.assert_paper(ctx["acct"])
         self.mem = self.load_mem()
+        pw = profile_warning(srv)
+        if pw:
+            self.notes.append(pw)
+            if self.mem.get("profile_warned") != srv.CFG.risk_profile:
+                self.alert("PROFIL: " + pw)
+                self.mem["profile_warned"] = srv.CFG.risk_profile
+        else:
+            self.mem.pop("profile_warned", None)
         self.market_notice(plan)
         self.kill_notice(ctx, plan)
         brakes = self.loss_brakes(ctx.get("risk") or {})
@@ -1166,8 +1191,6 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="IBKR paper bot (csak paper számlán)")
     ap.add_argument("--dry-run", action="store_true", help="próbaüzem: mindent kiszámol, semmit nem küld be")
     ap.add_argument("--most", action="store_true", help="nem vár a New York-i célidőig")
-    ap.add_argument("--profil", default=os.environ.get("IBKR_BOT_PROFILE", "lendulet"),
-                    help="a bot profilja (mag | momentum | lendulet | kronos); a chat mentett profilját nem írja felül")
     a = ap.parse_args(argv)
     cfg = telegram.load_config()
     tg = telegram.Telegram(cfg)
@@ -1179,7 +1202,7 @@ def main(argv=None) -> int:
         return 1
     bot = None
     try:
-        srv = load_server(a.profil)
+        srv = load_server()
         bot = Bot(srv, tg, dry_run=a.dry_run, wait=not a.most)
         return bot.run()
     except BotAbort as e:

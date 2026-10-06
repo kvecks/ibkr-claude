@@ -7,13 +7,14 @@
       powershell -ExecutionPolicy Bypass -File bot\telepites.ps1 -DryRun     # az első 2-3 napra: próbaüzem
       powershell -ExecutionPolicy Bypass -File bot\telepites.ps1             # utána: valódi paper-kereskedés
       powershell -ExecutionPolicy Bypass -File bot\telepites.ps1 -Torles     # a feladat törlése
-  Opciók: -Python "C:\...\python.exe"   -Profil lendulet   -Ido 15:35   -Nev "IBKR paper bot"
+  Opciók: -Python "C:\...\python.exe"   -Ido 15:35   -Nev "IBKR paper bot"
+  A profil: a bot a szerver aktív profiljával fut (a chatben jelszóval állítod be: set_risk_profile). Tervezve:
+  lendulet. Ellenőrzés indulás előtt: python bot_preflight.py
 #>
 param(
     [switch]$DryRun,
     [switch]$Torles,
     [string]$Python = "",
-    [string]$Profil = "lendulet",
     [string]$Ido = "15:35",
     [string]$Nev = "IBKR paper bot"
 )
@@ -43,7 +44,7 @@ if (-not $Python) {
 $pyw = Join-Path (Split-Path -Parent $Python) "pythonw.exe"
 if (Test-Path $pyw) { $Python = $pyw }
 
-$botArgs = "`"$script`" --profil $Profil"
+$botArgs = "`"$script`""
 if ($DryRun) { $botArgs += " --dry-run" }
 
 $action = New-ScheduledTaskAction -Execute $Python -Argument $botArgs -WorkingDirectory (Split-Path -Parent $botDir)
@@ -56,6 +57,6 @@ Register-ScheduledTask -TaskName $Nev -Action $action -Trigger $trigger -Setting
 Write-Host "Kész: '$Nev' hétköznap $Ido-kor indul."
 Write-Host "  Python:  $Python"
 Write-Host "  Parancs: $botArgs"
-Write-Host "  Profil:  $Profil (a chat mentett profilját nem írja felül)"
+Write-Host "  Profil:  a szerver aktív profilja (jelszóval állítható a chatben; tervezve: lendulet) - ellenőrzés: python bot_preflight.py"
 if ($DryRun) { Write-Host "  PRÓBAÜZEM: semmit nem küld be, a tervet Telegramon küldi. 2-3 nap múlva futtasd újra -DryRun nélkül." }
 Write-Host "Vészleállítás: hozd létre a bot\STOP fájlt (pl. New-Item bot\STOP) - amíg létezik, a bot semmit nem küld be."

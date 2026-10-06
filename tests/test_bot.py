@@ -376,7 +376,7 @@ def test_main_nem_paper_szamla_telegram_es_kilepes(botenv, monkeypatch, tmp_path
     bot, ib, sent, clock, data = botenv(account="U7654321")
     monkeypatch.setattr(ibkr_bot, "NAPLO", tmp_path / "naplo")
     monkeypatch.setattr(ibkr_bot, "LOCK_FILE", tmp_path / "bot.lock")
-    monkeypatch.setattr(ibkr_bot, "load_server", lambda profile: bot.srv)
+    monkeypatch.setattr(ibkr_bot, "load_server", lambda: bot.srv)
     monkeypatch.setattr(ibkr_bot.telegram, "load_config", lambda: {"token": TOKEN, "chat_id": "42"})
     monkeypatch.setattr(ibkr_bot.telegram, "_post", sent)
     real = ibkr_bot.Bot

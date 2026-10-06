@@ -1,0 +1,33 @@
+# Minden pushnál és pull requestnél lefut az összes teszt - hálózat és titkos kulcs nélkül, a hamis IB-vel.
+# A tesztek a tests/conftest.py no_network kellékével minden kimenő kapcsolatot (és a helyi TWS-portokat) tiltanak.
+# Ebben a munkafolyamatban nincs titok (secrets): Telegram-token és jelszó soha nem kerül a repóba vagy a CI-ba.
+name: tesztek
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+      - name: Csomagok
+        run: pip install -r requirements-test.txt
+      - name: Tesztek (hálózat és titkos kulcs nélkül)
+        env:
+          PIT_DATA: ""          # a PIT-adatos konzisztencia-teszt kimarad (a szintetikus fut)
+        run: python -m pytest -q
+      - name: A Telegram-token nincs a repóban
+        run: |
+          test ! -e bot/telegram.local.json
+          git check-ignore -q bot/telegram.local.json
