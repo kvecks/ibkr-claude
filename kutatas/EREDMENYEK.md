@@ -2,6 +2,7 @@
 
 > **Válságvédelem (v6.2):** a kétlépcsős piaci szabály vizsgálata és eredménye: [`VALSAGVEDELEM.md`](VALSAGVEDELEM.md).
 > **Éjszakai lendület (C modell):** előre regisztrált teszt, nem ment át (2010 után nem javít, a keresztmetszetben nincs többlet): [`EJSZAKAI.md`](EJSZAKAI.md).
+> **Három külső repó (nautilus_trader, skfolio, Vibe-Trading):** négy jelölt előre regisztrált teszttel (lottó-szűrő, béta-szűrő, inverz volatilitás szerinti súly, szektorkorlát), egyik sem ment át; a PBO és az FDR kutatási eszközként maradt: [`REPOK.md`](REPOK.md).
 >
 > Az 1–4. szakasz a v5.3-as szabályokkal készült (vételi kör: top-3N). A v6.0 javított vételi körével mért,
 > frissített számok az 5. szakaszban vannak. A `konzervativ` és az `agressziv` profil a v6.0-ban megszűnt.

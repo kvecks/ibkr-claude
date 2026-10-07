@@ -72,3 +72,13 @@ def test_pbo_es_fdr():
     assert tb.pbo_cscv(good, 16)["pbo"] < 0.1
     assert tb.bh_fdr([0.001, 0.02, 0.04, 0.5], q=0.10) == [True, True, True, False]
     assert tb.bh_fdr([0.2, 0.3], q=0.10) == [False, False]
+
+
+def test_veletlen_sulyok():
+    W = np.array([[1.0, 2.0, np.nan, 4.0], [np.nan, 1.0, 3.0, 5.0]])
+    X = rp.rand_weights(W, 7)
+    for r in range(len(W)):                             # soronként ugyanazok az értékek, a hiány a medián
+        fin = W[r][np.isfinite(W[r])]
+        np.testing.assert_allclose(np.sort(X[r]), np.sort(np.r_[fin, np.median(fin)]))
+    np.testing.assert_array_equal(X, rp.rand_weights(W, 7))
+    assert not np.array_equal(X, rp.rand_weights(W, 8))

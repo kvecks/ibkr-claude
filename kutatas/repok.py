@@ -8,7 +8,8 @@ Jelöltek (mindegyik a lendulet + válságvédelem egyetlen módosítása):
   V  inverz volatilitás szerinti súlyozás (skfolio InverseVolatility + EWVariance, felezési idő 40 nap);
   S  szektorkorlát (Vibe-Trading klaszterkorlát): szektoronként legfeljebb 1 papír.
 
-    PIT_DATA=... python kutatas/repok.py          # a teljes tesztsor (~10 perc) -> repok_eredmeny.csv / .json
+    PIT_DATA=... python kutatas/repok.py              # a teljes tesztsor (~10 perc) -> repok_eredmeny.csv / .json
+    PIT_DATA=... python kutatas/repok.py --diagnozis  # utólag: V a kis számlán, véletlen súlyokkal; mennyi adat kellene
 """
 import json
 import math
@@ -143,6 +144,15 @@ def screen_spread(P, X: np.ndarray, drop: float = 0.30) -> dict:
     return out
 
 
+def rand_weights(W: np.ndarray, seed: int) -> np.ndarray:
+    """V véletlen-kontrollja: a súlysorok véletlen papírhoz rendelve (ugyanaz az eloszlás, más papír); a hiány a napi
+    medián."""
+    perm = np.random.default_rng(seed).permutation(W.shape[1])
+    X = W[:, perm]
+    med = np.nanmedian(X, axis=1, keepdims=True)
+    return np.where(np.isfinite(X), X, med)
+
+
 def held_corr(P, res_snaps: dict, R: np.ndarray, n: int = 126) -> dict:
     """A tartott momentum-papírok átlagos páronkénti korrelációja (az előző n nap napi hozamaiból) a rögzített napokon."""
     vals, days = [], []
@@ -223,10 +233,7 @@ def main():
         return (df.max() if how == "max" else df.mean()).to_numpy()
 
     def rand_V(seed):
-        perm = np.random.default_rng(seed).permutation(N)
-        W = INV[40][:, perm]
-        med = np.nanmedian(W, axis=1, keepdims=True)
-        return np.where(np.isfinite(W), W, med)
+        return rand_weights(INV[40], seed)
 
     cands = {
         "M": dict(main=cand_M(), neigh={"M 20%": cand_M(0.20), "M 40%": cand_M(0.40)},
@@ -347,5 +354,53 @@ def main():
     print(f"-> {OUT_CSV.name}, {OUT_JSON.name}")
 
 
+def diagnozis():
+    """Utólagos diagnózis (nem része az előzetes regisztrációnak, a döntést nem változtatja): a kis számlán (5000 USD,
+    2010/2015/2020-as kezdés) V többet hozott. Kis-számla-hatás, időszak-hatás vagy véletlen súlyozás is ennyit adna?
+    Ugyanazokból a kezdésekből nagy (100 000 USD) és kis számlán: mostani, egyenlő súly, 1/σ és 20 véletlen súlyozás.
+    Végül: a V és a korrelációs limit 0,70 különbségét a mostanihoz képest mennyi új adat mutatná ki (t = 2)?"""
+    warnings.simplefilter("ignore")
+    import valsagvedelem as vv
+    P = pb.Panel()
+    off, _ = vv.market_exit_states(P.spy)
+    inv = 1.0 / ewma_vol(P, 40)
+    ones = np.ones_like(P.MOM)
+    out = {}
+    print(f"{'kezdés':8s} {'számla':6s} {'mostani':>14s} {'egyenlő súly':>14s} {'V (1/σ)':>14s}   véletlen súly (20): "
+          f"medián / 90. pc / max Sharpe, V rangja")
+    for s in ("2010-01-04", "2015-01-02", "2020-01-02"):
+        for acct, kw in (("nagy", {}), ("kis", {"equity": 5000.0, "small": True})):
+            def m(**ok):
+                return met(run(P, off=off, start=s, **kw, **ok)["equity"])
+            base, eq, v = m(), m(weights_raw=ones), m(weights_raw=inv)
+            ctrl = [m(weights_raw=rand_weights(inv, seed))["Sharpe"] for seed in range(1, 21)]
+            rank = 1 + sum(c > v["Sharpe"] for c in ctrl)
+            out[f"{s[:4]} {acct}"] = {"mostani": base, "egyenlo_suly": eq, "V": v, "veletlen_sharpe": ctrl,
+                                      "V_rangja_21_bol": rank}
+            f = lambda r: f"{pct(r['CAGR']):>6} / {r['Sharpe']:.2f}"  # noqa: E731
+            print(f"{s[:4]:8s} {acct:6s} {f(base):>14s} {f(eq):>14s} {f(v):>14s}   {np.median(ctrl):.2f} / "
+                  f"{np.percentile(ctrl, 90):.2f} / {max(ctrl):.2f}, {rank}/21", flush=True)
+    # mennyi új adat kellene? a napi hozamkülönbség (változat - mostani) évesített átlaga / szórása = információs ráta;
+    # t = 2-höz (2 / IR)^2 év kell
+    base_r = run(P, off=off)["equity"].pct_change()
+    print("\nA különbség a mostanihoz képest (napi hozamkülönbség):")
+    for name, ok, over in (("V (1/σ)", {"weights_raw": inv}, {}),
+                           ("korrelációs limit 0,70", {}, {"max_per_sector": 2, "corr_max": 0.70})):
+        d_all = (run(P, off=off, over=over, **ok)["equity"].pct_change() - base_r).dropna()
+        for per, a in (("1997-2026", "1997-01-01"), ("2010-2026", "2010-01-01")):
+            d = d_all[d_all.index >= a]
+            mu, te = float(d.mean() * 252), float(d.std() * math.sqrt(252))
+            ir = mu / te if te > 0 else float("nan")
+            years = (2 / ir) ** 2 if ir > 0 else float("inf")
+            t = nw_t(d.to_numpy(), 20)
+            out[f"kulonbseg {name} {per}"] = {"evi_atlag": mu, "kovetesi_hiba": te, "IR": ir, "NW_t": t,
+                                              "ev_t2_hoz": years}
+            print(f"  {name:24s} {per}: évi átlag {mu * 100:+.2f} pont, követési hiba {te * 100:.1f}%, IR {ir:.2f}, "
+                  f"NW t {t:.2f} -> t = 2-höz ~{years:.0f} év adat kell", flush=True)
+    with open(HERE / "repok_diagnozis.json", "w", encoding="utf-8") as fh:
+        json.dump(out, fh, ensure_ascii=False, indent=1, default=float)
+    print("-> repok_diagnozis.json")
+
+
 if __name__ == "__main__":
-    main()
+    diagnozis() if "--diagnozis" in sys.argv else main()
