@@ -174,6 +174,15 @@ class Opts:
     score: Optional[np.ndarray] = None     # saját rangsor-pontszám [nap, papír] a nyers 12-1 momentum helyett (nagyobb =
                                            # előbb); a vétel és a rangsor-alapú zárás is ezt használja (lásd ejszakai.py)
     cols_mask: Optional[np.ndarray] = None  # részuniverzum: csak ezek a papírok (oszlopok) vehetők (robusztussági teszt)
+    screen: Optional[np.ndarray] = None    # vételi szűrő [nap, papír] (nagyobb = rosszabb): a pontszám szerinti első
+                                           # screen_pool jelöltből a screen_drop arányú legrosszabb nem vehető (repok.py)
+    screen_drop: float = 0.30
+    screen_pool: int = 30
+    weights_raw: Optional[np.ndarray] = None  # súlyozás [nap, papír] (pozitív nyers súly, pl. 1/szórás): a vétel napján
+                                           # a meglévő + új momentum-papírok halmazán w ~ nyers súly, papíronként
+                                           # legfeljebb weight_cap; az új papír célértéke w × min(1, |halmaz|/top_n) ×
+                                           # tőke (félméretnél a fele); a meglévő pozíciót nem méretezi át (repok.py)
+    weight_cap: float = 0.5
     entry_pool: str = "lim"                # lim (v6.0, mint a napi rutin): csak a tartási határon belülről vesz (forduló napján
                                            # top-N, egyébként top-2N); 3N: a v5.3-ig használt top-3N vételi kör
                                            # határon belülről (top-N a forduló napjain, egyébként top-2N)
@@ -184,6 +193,23 @@ def ibkr_fee(n: int, px: float) -> float:
     if n <= 0:
         return 0.0
     return min(max(1.0, 0.005 * n), 0.01 * n * px)
+
+
+def capped_weights(raw: np.ndarray, cap: float) -> np.ndarray:
+    """Normalizált súlyok papíronkénti felső korláttal: a korlát fölötti részt a többiek között arányosan osztja szét
+    (ha mindenki a korlátnál van, a maradék készpénz marad)."""
+    w = np.asarray(raw, dtype=float) / float(np.sum(raw))
+    for _ in range(len(w) + 1):
+        over = w > cap + 1e-12
+        if not over.any():
+            break
+        extra = float((w[over] - cap).sum())
+        w[over] = cap
+        free = ~over & (w < cap - 1e-12)
+        if not free.any():
+            break
+        w[free] += extra * w[free] / w[free].sum()
+    return w
 
 
 def size_frac(c, eq, px, stop, kelly_full, exposure, avail, half, order_cap):
@@ -210,6 +236,20 @@ class Sim:
         self.snaps = {}
 
     # ---------- segédfüggvények
+    def weight_targets(self, t, js, eq, half):
+        """Célértékek (USD) a js halmazra a nyers súlyokból (Opts.weights_raw), papíronként legfeljebb weight_cap
+        súllyal; None, ha valamelyik súly hiányzik (akkor a szokásos egyenlő méretezés marad)."""
+        o, c = self.o, self.c
+        js = list(dict.fromkeys(int(j) for j in js))
+        if not js:
+            return None
+        raw = np.array([o.weights_raw[t, j] for j in js], dtype=float)
+        if not (np.isfinite(raw).all() and (raw > 0).all()):
+            return None
+        w = capped_weights(raw, o.weight_cap)
+        total = c.max_total_exposure_pct * min(1.0, len(js) / max(1, c.top_n)) * (0.5 if half else 1.0)
+        return {j: float(w[k] * total * eq) for k, j in enumerate(js)}
+
     def stop_for(self, px, atr_v):
         return srv.default_stop(px, atr_v if (atr_v is not None and np.isfinite(atr_v)) else px * 0.02, self.c)
 
@@ -481,6 +521,15 @@ class Sim:
                 if kfc is not None:                  # Kronos-szűrő: a 30 jelölt alsó 30%-a nem vehető
                     excl, _ = live_server().kronos_filter([P.cols[j] for j in order[:30]], kfc)
                     cands = [j for j in cands if P.cols[j] not in excl]
+                if o.screen is not None:             # vételi szűrő: az első screen_pool jelölt legrosszabb része kimarad
+                    top = [int(j) for j in order[:o.screen_pool]]
+                    vals = np.array([o.screen[t, j] for j in top], dtype=float)
+                    okv = np.isfinite(vals)
+                    if okv.sum() >= max(2, len(top) // 2):
+                        k = int(math.ceil(o.screen_drop * okv.sum() - 1e-9))
+                        worst = np.argsort(-np.where(okv, vals, -np.inf), kind="stable")[:k]
+                        excl_s = {top[i] for i in worst if okv[i]}
+                        cands = [j for j in cands if j not in excl_s]
                 for j in cands:
                     if len(chosen) >= max(slots, 0):
                         break
@@ -519,6 +568,20 @@ class Sim:
                     avail -= fr * eq
                     chosen.append(j)
                     pend_buy.append((j, target, half_now, "half" if half_now else "buy"))
+                if o.weights_raw is not None and chosen:
+                    held_m = [x for x in names if x != CORE and x >= 0]
+                    tg = self.weight_targets(t, held_m + chosen, eq, half_now)
+                    if tg is not None:
+                        new_t = {j: tg[j] for j in chosen}
+                        old = sum(v for (jj, v, _, kd) in pend_buy if jj in new_t and kd in ("buy", "half"))
+                        room = max(0.0, avail + old)          # a mai új vételek előtti szabad készpénz
+                        tot = sum(new_t.values())
+                        if tot > room and tot > 0:
+                            new_t = {j: v * room / tot for j, v in new_t.items()}
+                        avail = room - sum(new_t.values())
+                        exposure += sum(new_t.values()) - old
+                        pend_buy = [(jj, new_t[jj], h, kd) if (jj in new_t and kd in ("buy", "half")) else (jj, v, h, kd)
+                                    for (jj, v, h, kd) in pend_buy]
             # félméret-mód: jó rezsimben feltöltés teljes méretre (topup_proposals)
             if c.regime_filter and c.regime_half and reg_ok and half and self.gate_ok(t) and not off_now:
                 for j in sorted(half):
@@ -528,6 +591,10 @@ class Sim:
                     stop = self.stop_for(px, P.ATR[t, j])
                     fr = size_frac(c, eq, px, stop, 1.0, exposure - held_val[j], None if False else float("inf"),
                                    False, o.order_cap)
+                    if o.weights_raw is not None:
+                        tg = self.weight_targets(t, [x for x in held_val if x != CORE and x >= 0], eq, False)
+                        if tg is not None and j in tg:
+                            fr = tg[j] / eq
                     add = fr * eq - held_val[j]
                     if add <= 0:
                         half.discard(j)
