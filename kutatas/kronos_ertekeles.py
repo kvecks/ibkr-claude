@@ -21,6 +21,7 @@ Használat:
   1) előrejelzések (lassú: torch + a Kronos-súlyok kellenek; folytatható, a kész napokat kihagyja):
        python kutatas/kronos_ertekeles.py elorejelzes --kor jeloltek            # minden nap a 30 jelölt (b, c')
        python kutatas/kronos_ertekeles.py elorejelzes --kor mind --lepes 5      # minden 5. nap a teljes univerzum (a, c)
+       ... --szelet 0/4 (1/4, 2/4, 3/4)   # párhuzamosan, 4 folyamatban (OMP_NUM_THREADS=1 mellett ~4x gyorsabb)
        python kutatas/kronos_ertekeles.py osszesit                              # -> kronos_ertekeles/elorejelzesek.csv.gz
   2) értékelés (gyors, Kronos nélkül is fut - akkor csak a kontrollokat számolja):
        python kutatas/kronos_ertekeles.py ertekel                               # tábla + kutatas/kronos_ertekeles.json
@@ -96,7 +97,9 @@ def forecast_dir(kor: str, model: str = MODEL) -> Path:
     return OUT / f"{model}_s{SAMPLES}_h{HORIZON}" / kor
 
 
-def build(P, kor: str, step: int, model: str = MODEL, limit_days: int = 0, random_weights: bool = False):
+def build(P, kor: str, step: int, model: str = MODEL, limit_days: int = 0, random_weights: bool = False,
+          shard: Optional[tuple] = None):
+    """shard = (i, n): csak minden n. nap az i.-től (párhuzamos futtatáshoz, egyszálú torch-csal folyamatonként)."""
     from kronos import elorejelzes as ke
     if random_weights:
         import kronos_meres
@@ -110,6 +113,8 @@ def build(P, kor: str, step: int, model: str = MODEL, limit_days: int = 0, rando
     days = set_days(P, kor, step)
     if limit_days:
         days = days[:limit_days]
+    if shard:
+        days = days[shard[0]::shard[1]]
     t0, n = time.time(), 0
     for k, t in enumerate(days):
         path = d / f"{P.dates[t].date()}.json"
@@ -483,6 +488,7 @@ def main():
     ap.add_argument("--veletlen", action="store_true", help="véletlen súlyú modell (csak a csővezeték próbája)")
     ap.add_argument("--magok", type=int, default=200)
     ap.add_argument("--adat", default=None, help="a PIT-adat mappája (alap: PIT_DATA)")
+    ap.add_argument("--szelet", default="", help="párhuzamos futtatás: i/n = minden n. nap az i.-től (pl. 0/4 ... 3/4)")
     a = ap.parse_args()
     step = a.lepes or (1 if a.kor == "jeloltek" else 5)
     if a.parancs == "osszesit":
@@ -490,7 +496,8 @@ def main():
         return
     P = pb.Panel(a.adat)
     if a.parancs == "elorejelzes":
-        build(P, a.kor, step, limit_days=a.napok, random_weights=a.veletlen)
+        shard = tuple(int(x) for x in a.szelet.split("/")) if a.szelet else None
+        build(P, a.kor, step, limit_days=a.napok, random_weights=a.veletlen, shard=shard)
     elif a.parancs == "ertekel":
         res = evaluate(P, load_forecasts(), step_all=a.lepes or 5, seeds=a.magok)
         print(fmt_report(res))
