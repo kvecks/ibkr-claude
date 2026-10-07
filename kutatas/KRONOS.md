@@ -1,32 +1,38 @@
 # Kronos-értékelés (v6.2)
 
-*2026-10-05; kód: `kutatas/kronos_ertekeles.py`; eredmény: `kutatas/kronos_ertekeles.json`*
+*2026-10-05; a mérés 2026-10-07-én futott le (Hugging Face-hozzáféréssel, Kronos-small, rögzített revízió); kód: `kutatas/kronos_ertekeles.py`; eredmény: `kutatas/kronos_ertekeles.json` és `kutatas/kronos_ertekeles/elorejelzesek.csv.gz` (35 585 előrejelzés)*
 
 ## Röviden
 
-- **A Kronos ma nem vesz részt a kereskedési döntésben.**
-  - Az előre rögzített szabály szerint csak akkor kerülhet a vételi döntésbe (szűrőként), ha a tiszta időszakon a b)
-    vagy a c) rang-IC legalább 0,05, és a t-érték legalább 2.
-  - Ez még nem teljesült, mert **a Kronos-mérés nem futott le**.
-- **Miért nem futott le:** a Kronos súlyai a Hugging Face-en vannak. A fejlesztői felhőkörnyezetben a `huggingface.co`
-  tiltott (403), egy új sessionben is.
-  - A mérés kész, és lefuttatható a saját gépeden vagy egy olyan környezetben, ahol a Hugging Face elérhető. A
-    parancsok lent vannak.
-  - A szabály addig zárva tartja a kaput: a `kutatas/kronos_ertekeles.json` szerint `"passed": false`.
-- **Ami elkészült és ellenőrzött:**
-  - **Döntési kapu a szerverben** (`kronos_verdict`, `kronos_decision_on`).
-    - A szűrő csak akkor élhet, ha az értékelés lefutott, átment, és ugyanarra a beállításra szól (modell, mintaszám,
-      horizont).
-    - Ha ez nem teljesül, a `kronos` profil döntései bitre azonosak a `lendulet`-tel.
-  - **A v6.1-es Kronos-felhasználások kikerültek a döntésből:** a súlyozott rangsor, a −10% alatti zárási javaslat és
-    az inverz volatilitású méretezés.
-  - **Gyorsított mintavétel** (KV-gyorsítótár).
-    - Ugyanazzal a maggal ugyanazokat a mintákat adja, mint az eredeti eljárás.
-    - CPU-n a Kronos-small mérete mellett papíronként ~0,8 mp a korábbi ~28 helyett.
-    - Így a teljes mérés 4 magon ~8 óra (napokig tartott volna).
-  - **A kontrollok és a volatilitás-összevetés** lefutott a tiszta időszakon.
-  - **Viszonyító szimuláció:** mennyit érne a `lendulet`-nek egy 0,05-ös IC-jű szűrő.
-  - **Stresszteszt a bothoz** válság-forgatókönyveken, Kronos-generált pályákhoz előkészítve.
+- **A Kronos-mérés lefutott, és nem ment át: a Kronos nem vesz részt a kereskedési döntésben.**
+  - **b) a 30 jelölt között:** IC −0,187 (t = −3,51). Szignifikánsan negatív, vagyis fordítva jelez.
+  - **c) a teljes univerzumon, a momentumra kontrollálva:** IC +0,004 (t = 0,14). Nulla.
+  - **Az ítéletfájl:** a `kutatas/kronos_ertekeles.json`-ban `"status": "kesz"`, `"passed": false`. A szerver ebből
+    zárva tartja a kaput, így a `kronos` profil döntései azonosak a `lendulet`-tel.
+- **Miért negatív.** A 30 jelölt között a Kronos várható hozama erősen a momentum ellen szól.
+  - Rangkorrelációja a 12-1 momentummal −0,57, az elmúlt 21 nap hozamával −0,53, a 20 napos volatilitással −0,45.
+  - A nagyot emelkedett, ingadozó papírokra visszafordulást jósol. Ezen az időszakon épp ezek emelkedtek tovább.
+  - **A szűrő ártott volna:** az előrejelzés szerinti alsó 30% kizárása a legjobbakat dobta volna ki. A kizárt
+    papírok 20 napos átlagos hozama +7,9%, a megtartottaké +2,3%.
+- **A volatilitás-előrejelzése is gyenge.**
+  - A 30 jelölt között évesítve kb. 96 ponttal túlbecsli a volatilitást: RMSE 1,29, a múltbeli 60 napos volatilitásé
+    0,24.
+  - Rosszabbul is rangsorol: rang-IC 0,46 a 0,69 helyett.
+  - A Kronos mintaútjai sokkal ingadozóbbak a valóságnál.
+- **Az előjel megfordítása nem megoldás.**
+  - A fordított Kronos ezen az időszakon segített volna, de ez utólagos választás lenne, kb. 14 független, 20 napos
+    időszakon.
+  - A fordított jel lényegében csak több momentum: a 12-1 IC-je a 30 jelölt között +0,089.
+- **Stresszteszt valódi Kronos-pályákkal**, válságtípusonként 1000 mintaúttal:
+  - **2020-02-19-i kontextus:** 12 pálya −26…−33%-os visszaeséssel. Ezek bekerültek a bot stressztesztjébe, és
+    átmennek.
+  - **2008-09-12-i kontextus:** egyik pálya sem érte el a −25%-ot (medián −8,5%, a legrosszabb −24%). A Kronos a
+    Lehman előtti adatból nem „látott” összeomlást.
+- **Ami korábban elkészült, és változatlan:**
+  - döntési kapu a szerverben (`kronos_verdict`, `kronos_decision_on`): hiányzó, sérült, részleges vagy más
+    beállításra szóló fájlnál is zárva marad;
+  - a v6.1-es Kronos-felhasználások (súlyozott rangsor, zárási javaslat, méretezés) nincsenek a döntésben;
+  - gyorsított mintavétel (KV-gyorsítótár), ugyanazokkal a mintákkal.
 
 ## Miért nem a stratégia hozamán ítélünk
 
@@ -85,9 +91,26 @@
 
 ## Eredmények
 
-### Kronos
+### Kronos (lefutott: 2025-08-01 – 2026-09-02, 35 585 előrejelzés)
 
-**Nem futott** (lásd fent). A `kutatas/kronos_ertekeles.json` ezt rögzíti: `"status": "nem_futott"`, `"passed": false`.
+| előrejelzés | halmaz | IC | t (Newey–West) | napok |
+|---|---|---:|---:|---:|
+| Kronos, 20 napos várható hozam | a) teljes univerzum | −0,016 | −0,42 | 55 |
+| | **b) 30 jelölt** | **−0,187** | **−3,51** | 274 |
+| | **c) momentumra kontrollálva** | **+0,004** | **+0,14** | 55 |
+| | c′) a 30 jelölt között, momentumra kontrollálva | −0,148 | −3,24 | 274 |
+
+**Döntés az előre rögzített szabály szerint: NEM MENT ÁT.** Sem a b), sem a c) nem éri el az IC ≥ 0,05 és t ≥ 2
+feltételt.
+
+**Diagnózis (a 30 jelölt között, 274 napon):**
+- **Átlagos rangkorreláció a Kronos várható hozamával:**
+  - az elmúlt 21 nap hozama: −0,53;
+  - a 12-1 momentum: −0,57;
+  - a múltbeli 20 napos volatilitás: −0,45.
+- **A szűrő hatása** (az alsó 30% kizárva), 20 napos átlagos hozam: megtartott 70%: +2,3%, kizárt 30%: +7,9%.
+- **Következtetés:** a Kronos a 30 jelölt között lényegében egy rövid távú visszafordulási és alacsony volatilitású
+  jel. Egy momentum-stratégia szűrőjeként a stratégia saját jele ellen dolgozik.
 
 ### Kontrollok (lefutott, 2025-08-01 – 2026-09-02)
 
@@ -115,19 +138,23 @@ Véletlen előrejelzés, 200 maggal:
 - **A visszafordulás a 30 jelölt között negatív** (−0,095): ezen az időszakon a legerősebb rövid távú emelkedők
   folytatták az emelkedést.
 
-### Volatilitás (20 napos, évesített; a Kronos-oszlop a méréssel együtt készül el)
+### Volatilitás (20 napos, évesített)
 
 | halmaz | előrejelzés | RMSE | MAE | torzítás | QLIKE | rang-IC |
 |---|---|---:|---:|---:|---:|---:|
-| b) 30 jelölt | múltbeli 20 nap | 0,276 | 0,165 | −0,007 | 0,445 | +0,64 |
+| b) 30 jelölt | **Kronos** | 1,294 | 0,985 | +0,964 | 1,184 | +0,46 |
+| | múltbeli 20 nap | 0,276 | 0,165 | −0,007 | 0,445 | +0,64 |
 | | múltbeli 60 nap | 0,242 | 0,148 | −0,012 | 0,316 | +0,69 |
 | | EWMA 0,94 | 0,259 | 0,151 | −0,005 | 0,337 | +0,68 |
-| a) teljes univerzum | múltbeli 20 nap | 0,163 | 0,103 | +0,002 | 0,417 | +0,61 |
+| a) teljes univerzum | **Kronos** | 0,392 | 0,204 | +0,129 | 0,543 | +0,43 |
+| | múltbeli 20 nap | 0,163 | 0,103 | +0,002 | 0,417 | +0,61 |
 | | múltbeli 60 nap | 0,139 | 0,088 | +0,004 | 0,282 | +0,68 |
 | | EWMA 0,94 | 0,150 | 0,094 | +0,005 | 0,326 | +0,65 |
 
-**Ezt kell a Kronosnak megvernie:** a múltbeli 60 napos volatilitást. Ezen az időszakon ez volt a legjobb egyszerű
-módszer: az RMSE és a QLIKE a legkisebb, a rang-IC a legnagyobb.
+**A Kronos nem veri meg a múltbeli 60 napos volatilitást.**
+- Minden mutatón rosszabb.
+- Erősen túlbecsül: a 30 jelölt között évesítve +96 pont, a teljes univerzumon +13 pont.
+- A volatilitás-alapú felhasználás (például a v6.1-es inverz volatilitású méretezés) sem indokolt.
 
 ### Viszonyítás: mennyit érne a lendulet-nek egy 0,05-ös IC-jű szűrő?
 
@@ -158,8 +185,10 @@ módszer: az RMSE és a QLIKE a legkisebb, a rang-IC a legnagyobb.
 pip install torch einops "huggingface_hub>=0.33" safetensors pyarrow
 set PIT_DATA=C:\ibkr\pit_adat                                  (Linux: export PIT_DATA=...)
 python kutatas/pit_adat.py %PIT_DATA%                          # ~170 MB a GitHubról, pár perc
-python kutatas/kronos_ertekeles.py elorejelzes --kor jeloltek  # b) és c′): 274 nap × 30 papír, ~2 óra (4 mag)
-python kutatas/kronos_ertekeles.py elorejelzes --kor mind      # a) és c): 55 nap × ~500 papír, ~6 óra
+python kutatas/kronos_ertekeles.py elorejelzes --kor jeloltek  # b) és c′): 274 nap × 30 papír
+python kutatas/kronos_ertekeles.py elorejelzes --kor mind      # a) és c): 55 nap × ~500 papír
+#   párhuzamosan: négy folyamatban --szelet 0/4 ... 3/4, OMP_NUM_THREADS=1 mellett
+#   (4 magos CPU-n: a jelöltek ~1 óra, a teljes univerzum ~3,5 óra)
 python kutatas/kronos_ertekeles.py osszesit                    # -> kutatas/kronos_ertekeles/elorejelzesek.csv.gz
 python kutatas/kronos_ertekeles.py ertekel                     # tábla + kutatas/kronos_ertekeles.json
 ```
@@ -180,7 +209,9 @@ python kutatas/kronos_ertekeles.py ertekel                     # tábla + kutata
   - **`--forras bootstrap`:** blokkos újramintavétel a valódi válságablakok napi hozamaiból, Kronos nélkül.
 - **`tests/test_stressz.py`:** a pályát a mai SPY-szint után illeszti, a papírokat béta × SPY + zaj szerint mozgatja, és
   a bot döntési ciklusán végigjátssza a kulcsnapokat.
-  - **Mindig fut:** 2 bootstrap-pálya válságtípusonként. A Kronos-fájl, ha megvan, további pályákat ad.
+  - **Mindig fut:** 2 bootstrap-pálya válságtípusonként, és a `tests/adat/stressz_kronos.npz`-ből 3 Kronos-pálya.
+    - A Kronos-pályák a 2020-as kontextusból származnak, 1000 mintából a 12 legnagyobb visszaesésű (−26…−33%).
+    - A 2008-as kontextusból egyik sem érte el a −25%-os válság-küszöböt, ezért 2008-ra csak bootstrap-pálya van.
   - **A jel utáni napon** minden momentum-pozícióra eladás megy a záróáron, vétel nincs, és Telegram-riasztás megy.
   - **KINT alatt** egyetlen vétel sincs.
   - **A vészfék** csak a profil küszöbénél kapcsol be, és akkor üzen.

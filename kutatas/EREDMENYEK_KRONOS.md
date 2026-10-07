@@ -2,6 +2,8 @@
 
 *2026-10-05*
 
+> **2026-10-07:** a valódi Kronos-mérés lefutott, és nem ment át: a 30 jelölt között az IC −0,187 (t = −3,51), momentumra kontrollálva +0,004. A Kronos a momentum ellen jelez, így nem kerül a döntésbe. Részletek: [KRONOS.md](KRONOS.md).
+>
 > **v6.2:** a Kronos értékelése és az előre rögzített döntési szabály a [KRONOS.md](KRONOS.md)-ben van (rang-IC a tiszta időszakon). Az itt leírt súlyozott rangsor, Kronos-zárás és inverz volatilitású méretezés kikerült a döntésből; a `kronos` profilban a Kronos csak szűrőként élhet, és csak ha az értékelés átment.
 
 ## Röviden
