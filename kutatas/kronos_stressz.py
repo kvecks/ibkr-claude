@@ -68,16 +68,16 @@ def kronos_paths(kind: str, n: int, keep: int, seed: int = 0, model: str = "smal
     look = min(ke.LOOKBACK, ke.MODELS[model]["max_context"] - H)     # a kontextus + horizont férjen a modell ablakába
     df = frame(P, "SPY", t, look)
     f = ke.Forecaster(model, "auto")
-    closes = f.sample_closes(df, H, n, seed, lookback=look)
+    closes = np.concatenate([f.sample_closes(df, H, min(200, n - k), seed + k, lookback=look)   # 200-as adagok (memória)
+                             for k in range(0, n, 200)])
     last = float(df["close"].iloc[-1])
     lr = np.diff(np.log(np.column_stack([np.full(n, last), np.maximum(closes, last * 1e-4)])), axis=1)
     dd = max_drawdown(lr)
     order = np.argsort(dd)
-    chosen = order[:keep]
-    print(f"Kronos {kind}: {n} pálya, visszaesés medián {np.median(dd) * 100:.1f}%, a kiválasztott {keep}: "
-          f"{dd[chosen].max() * 100:.1f}% ... {dd[chosen].min() * 100:.1f}% (cél: {dd_min * 100:.0f}% alatt: "
-          f"{int((dd <= dd_min).sum())} db)")
-    return lr[chosen]
+    chosen = [int(i) for i in order[:keep] if dd[i] <= dd_min]     # csak a válság-küszöböt elérő pályák
+    print(f"Kronos {kind}: {n} pálya, visszaesés medián {np.median(dd) * 100:.1f}%, a legrosszabb "
+          f"{dd[order[0]] * 100:.1f}%; {dd_min * 100:.0f}% alatt: {int((dd <= dd_min).sum())} db, megtartva {len(chosen)}")
+    return lr[chosen] if chosen else np.empty((0, H))
 
 
 def main():
@@ -98,6 +98,9 @@ def main():
     path = OUT / f"stressz_{a.forras}.npz"
     np.savez_compressed(path, **out)
     for kind, lr in out.items():
+        if not len(lr):
+            print(f"{kind}: nincs a válság-küszöböt elérő pálya")
+            continue
         dd = max_drawdown(lr.astype(float))
         print(f"{kind}: {len(lr)} pálya, {lr.shape[1]} nap, visszaesés {dd.max() * 100:.1f}% ... {dd.min() * 100:.1f}%")
     print(f"-> {path}")
