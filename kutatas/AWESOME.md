@@ -47,7 +47,18 @@ regisztrált tesztet kaptak volna. Egy kutatási szkript került be (`faktorok.p
    - A felderítő ügynök szerint is gyenge az előzetes várakozás: nagy cégeknél a bennfentes eladás többnyire
      javadalmazás vagy előre rögzített terv, az irodalom szerint az eladási oldal a gyengébb jel.
    - Élesben napi Form 4 XML-feldolgozás kellene, ez ellentmond a „nincs nehéz függőség a botban” szabálynak.
-   - *A két független ellenőrzés eredménye: folyamatban, a következő commitban kerül ide.*
+   - **Szinte soha nem szólna bele.** Az első ellenőrző ügynök letöltötte mind a 83 negyedéves SEC-fájlt (2006–2026), és
+     2009–2026 minden hónapvégére kiszámolta a jelzést a 30 lendület-jelöltre (hozamot nem nézett, hogy a vak teszt
+     lehetősége megmaradjon).
+     - A 6313 jelöltből 36-nál (0,57%) kapcsolna be.
+     - A tényleges top-3 vételek közül 17,7 év alatt kb. egyet tiltott volna le (REGN, 2020 június, a Sanofi
+       részesedés-eladása, tehát nem informált vezetői eladás).
+     - Ennyi esetből semmilyen próba nem tud hatást kimutatni.
+   - **Az irodalom sem támogatja.** A második ügynök a cikkeket nézte át.
+     - A hivatkozott havi 0,82% a vásárlásokból jön; az eladási oldal magában nem szignifikáns (t ≈ −0,5).
+     - Későbbi vizsgálatok szerint az eladásnál a besorolás nem ad hozzá semmit (Ali–Hirshleifer 2017), 2010 után pedig
+       az árfolyam az eladások után tovább emelkedett.
+     - A lendület-nyertesek kb. 58%-ánál a bennfentesek nettó eladók, és ezek a papírok mégis jól teljesítettek.
 
 ## Eszközök a rendszer köré
 
