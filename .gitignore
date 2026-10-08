@@ -8,3 +8,6 @@ bot/naplo/
 bot/bot.lock
 bot/STOP
 kutatas/kronos_ertekeles/*/
+
+# graphify kimenet (helyben generált tudásgráf)
+graphify-out/
