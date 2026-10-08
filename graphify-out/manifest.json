@@ -454,5 +454,17 @@
     "seen": 1791489259.0356982,
     "ast_hash": "67f2ae5099cb167bcf9b19b3dc00ec7f",
     "semantic_hash": "67f2ae5099cb167bcf9b19b3dc00ec7f"
+  },
+  "CLAUDE.md": {
+    "mtime": 1791490485.1714103,
+    "seen": 1791491019.9962738,
+    "ast_hash": "27c849269d3bfec82472d066acc66d8b",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1791195657.82295,
+    "seen": 1791491019.9962754,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": ""
   }
 }
