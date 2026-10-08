@@ -1,0 +1,8 @@
+# A tudásgráfból kihagyott fájlok (a fájlok maradnak, csak a gráfot terhelnék zajjal):
+# régi szerverváltozatok - az aktív szerver az ibkr_mcp_v5.py, a kutatási motor a kutatas/archiv/ibkr_mcp_v53.py-t használja
+ibkr_mcp.py
+ibkr_mcp_v50.py
+# egyszeri telepítő- és kapcsolatpróba-szkriptek
+setup_claude.py
+setup_claude_v5.py
+test_connection.py

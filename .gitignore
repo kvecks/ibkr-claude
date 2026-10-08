@@ -9,5 +9,13 @@ bot/bot.lock
 bot/STOP
 kutatas/kronos_ertekeles/*/
 
-# graphify kimenet (helyben generált tudásgráf)
-graphify-out/
+# graphify: a gráf, a jelentés, a manifest és a dokumentum-gyorsítótár a repóban van (ne kelljen újra fizetni
+# a dokumentumok beolvasásáért); a HTML, az AST-gyorsítótár és a helyi útvonalak nem
+graphify-out/*
+!graphify-out/graph.json
+!graphify-out/GRAPH_REPORT.md
+!graphify-out/manifest.json
+!graphify-out/.graphify_labels.json
+!graphify-out/cache/
+graphify-out/cache/*
+!graphify-out/cache/semantic/

@@ -1,0 +1,458 @@
+{
+  "bot/ibkr_bot.py": {
+    "mtime": 1791280682.5166142,
+    "seen": 1791489259.035564,
+    "ast_hash": "b6b5ff4b1c4865e3ff3f268e0a1d1d26",
+    "semantic_hash": "b6b5ff4b1c4865e3ff3f268e0a1d1d26"
+  },
+  "bot/idozites.py": {
+    "mtime": 1791280682.6885626,
+    "seen": 1791489259.0355687,
+    "ast_hash": "ec64ce1a70310d1e84853c87e88d9dd6",
+    "semantic_hash": "ec64ce1a70310d1e84853c87e88d9dd6"
+  },
+  "bot/telegram.py": {
+    "mtime": 1791280682.6885626,
+    "seen": 1791489259.0355706,
+    "ast_hash": "73ca791fd7fbf6fe63ee4ee2825c63b8",
+    "semantic_hash": "73ca791fd7fbf6fe63ee4ee2825c63b8"
+  },
+  "bot/telegram_beallitas.py": {
+    "mtime": 1791280682.6885626,
+    "seen": 1791489259.0355725,
+    "ast_hash": "5ead22d762360e10533c2ab16ab0d8b6",
+    "semantic_hash": "5ead22d762360e10533c2ab16ab0d8b6"
+  },
+  "bot/telepites.ps1": {
+    "mtime": 1791280682.6885626,
+    "seen": 1791489259.035574,
+    "ast_hash": "940c263a3b398b1c833a4d1355945afb",
+    "semantic_hash": "940c263a3b398b1c833a4d1355945afb"
+  },
+  "bot_preflight.py": {
+    "mtime": 1791280682.6885626,
+    "seen": 1791489259.0355759,
+    "ast_hash": "a6ae079d45149d8d7793cdc30632601e",
+    "semantic_hash": "a6ae079d45149d8d7793cdc30632601e"
+  },
+  "ibkr_mcp_v5.py": {
+    "mtime": 1791280682.7925625,
+    "seen": 1791489259.0355806,
+    "ast_hash": "dfb7d6b9f5508c370ce3b7d61b5bd55e",
+    "semantic_hash": "dfb7d6b9f5508c370ce3b7d61b5bd55e"
+  },
+  "kronos/__init__.py": {
+    "mtime": 1791280682.7972445,
+    "seen": 1791489259.035584,
+    "ast_hash": "37a8675e7367959913e2ad3deb2ac1c6",
+    "semantic_hash": "37a8675e7367959913e2ad3deb2ac1c6"
+  },
+  "kronos/elorejelzes.py": {
+    "mtime": 1791280682.7976327,
+    "seen": 1791489259.0355856,
+    "ast_hash": "23bb42eb44b184edcc8008f841a60bf8",
+    "semantic_hash": "23bb42eb44b184edcc8008f841a60bf8"
+  },
+  "kronos/model/__init__.py": {
+    "mtime": 1791280682.7980015,
+    "seen": 1791489259.035587,
+    "ast_hash": "297153d68dc95c2af6be16d2f96d60cf",
+    "semantic_hash": "297153d68dc95c2af6be16d2f96d60cf"
+  },
+  "kronos/model/kronos.py": {
+    "mtime": 1791280682.7985854,
+    "seen": 1791489259.0355883,
+    "ast_hash": "66ccc71956d535c17a98a0d2679f0c71",
+    "semantic_hash": "66ccc71956d535c17a98a0d2679f0c71"
+  },
+  "kronos/model/module.py": {
+    "mtime": 1791280682.7990966,
+    "seen": 1791489259.03559,
+    "ast_hash": "ed449589c3620b27c956d7dcba275eec",
+    "semantic_hash": "ed449589c3620b27c956d7dcba275eec"
+  },
+  "kutatas/archiv/ibkr_mcp_v53.py": {
+    "mtime": 1791280682.8031905,
+    "seen": 1791489259.0355911,
+    "ast_hash": "585617e00e7c24bd97d9b125126b99b2",
+    "semantic_hash": "585617e00e7c24bd97d9b125126b99b2"
+  },
+  "kutatas/ejszakai.py": {
+    "mtime": 1791281405.8559496,
+    "seen": 1791489259.0355926,
+    "ast_hash": "5bb2d333549f79d82432790c244cf4de",
+    "semantic_hash": "5bb2d333549f79d82432790c244cf4de"
+  },
+  "kutatas/ejszakai_eredmeny.json": {
+    "mtime": 1791281278.7441406,
+    "seen": 1791489259.0355937,
+    "ast_hash": "62f0e7b17cac7062c5630d73735e41cf",
+    "semantic_hash": "62f0e7b17cac7062c5630d73735e41cf"
+  },
+  "kutatas/faktorok.py": {
+    "mtime": 1791486721.8438826,
+    "seen": 1791489259.035595,
+    "ast_hash": "7b192942804677b3446d1c540545af7a",
+    "semantic_hash": "7b192942804677b3446d1c540545af7a"
+  },
+  "kutatas/forgas.py": {
+    "mtime": 1791280682.8031905,
+    "seen": 1791489259.0355966,
+    "ast_hash": "1e3f3e5b1cc4d0f65f871befc8d41148",
+    "semantic_hash": "1e3f3e5b1cc4d0f65f871befc8d41148"
+  },
+  "kutatas/hr_common.py": {
+    "mtime": 1791280682.8045626,
+    "seen": 1791489259.035598,
+    "ast_hash": "a9fc9fa070b1f1e0acca93cf8c8d65f2",
+    "semantic_hash": "a9fc9fa070b1f1e0acca93cf8c8d65f2"
+  },
+  "kutatas/hr_kelly.py": {
+    "mtime": 1791214275.3869598,
+    "seen": 1791489259.0356,
+    "ast_hash": "c897fcbd3bc9691764e20d0e3db449a2",
+    "semantic_hash": "c897fcbd3bc9691764e20d0e3db449a2"
+  },
+  "kutatas/hr_kitores.py": {
+    "mtime": 1791214275.387205,
+    "seen": 1791489259.0356011,
+    "ast_hash": "88b55903a4b79f7e32a1cc5945cc7b8f",
+    "semantic_hash": "88b55903a4b79f7e32a1cc5945cc7b8f"
+  },
+  "kutatas/hr_tokeattetes.py": {
+    "mtime": 1791214275.38737,
+    "seen": 1791489259.0356026,
+    "ast_hash": "6c8337bbd24ba36596aecb89a7e6f96f",
+    "semantic_hash": "6c8337bbd24ba36596aecb89a7e6f96f"
+  },
+  "kutatas/hr_verify_kelly_koncentralt.py": {
+    "mtime": 1791214275.38737,
+    "seen": 1791489259.0356042,
+    "ast_hash": "b081a23bcab6ca56aa78b65046d65b0a",
+    "semantic_hash": "b081a23bcab6ca56aa78b65046d65b0a"
+  },
+  "kutatas/hr_verify_kitores.py": {
+    "mtime": 1791214275.3876894,
+    "seen": 1791489259.0356054,
+    "ast_hash": "5eb3fcf9f6d67c3e0d8eb3a5e8840811",
+    "semantic_hash": "5eb3fcf9f6d67c3e0d8eb3a5e8840811"
+  },
+  "kutatas/hr_verify_tokeattetes.py": {
+    "mtime": 1791214275.387827,
+    "seen": 1791489259.0356069,
+    "ast_hash": "907d23a6b04c70467f4a88c9a513943d",
+    "semantic_hash": "907d23a6b04c70467f4a88c9a513943d"
+  },
+  "kutatas/kisszamla.py": {
+    "mtime": 1791280682.8045626,
+    "seen": 1791489259.0356083,
+    "ast_hash": "78dbf162f0aa36dcf269125cde012e93",
+    "semantic_hash": "78dbf162f0aa36dcf269125cde012e93"
+  },
+  "kutatas/kronos_ertekeles.json": {
+    "mtime": 1791409512.2391827,
+    "seen": 1791489259.03561,
+    "ast_hash": "c589a94e5d2b255d19fc9053e369631b",
+    "semantic_hash": "c589a94e5d2b255d19fc9053e369631b"
+  },
+  "kutatas/kronos_ertekeles.py": {
+    "mtime": 1791393742.4867527,
+    "seen": 1791489259.0356112,
+    "ast_hash": "4427b5f1dee5c970bf0beaa81bfaf3bd",
+    "semantic_hash": "4427b5f1dee5c970bf0beaa81bfaf3bd"
+  },
+  "kutatas/kronos_meres.py": {
+    "mtime": 1791280682.9565625,
+    "seen": 1791489259.0356197,
+    "ast_hash": "0c198b6a628def52900ff13f08b1dbd8",
+    "semantic_hash": "0c198b6a628def52900ff13f08b1dbd8"
+  },
+  "kutatas/kronos_pit.py": {
+    "mtime": 1791280682.9565625,
+    "seen": 1791489259.0356214,
+    "ast_hash": "b63161fe9729431f7d33f62765cbf709",
+    "semantic_hash": "b63161fe9729431f7d33f62765cbf709"
+  },
+  "kutatas/kronos_stressz.py": {
+    "mtime": 1791397670.0118034,
+    "seen": 1791489259.0356226,
+    "ast_hash": "94c44bf1556341301c6c8076ac1f86b9",
+    "semantic_hash": "94c44bf1556341301c6c8076ac1f86b9"
+  },
+  "kutatas/pit_adat.py": {
+    "mtime": 1791214275.3881814,
+    "seen": 1791489259.035624,
+    "ast_hash": "d6ce5e35b9946c809f53b3d61a1ae220",
+    "semantic_hash": "d6ce5e35b9946c809f53b3d61a1ae220"
+  },
+  "kutatas/pit_backtest.py": {
+    "mtime": 1791411786.9695892,
+    "seen": 1791489259.0356255,
+    "ast_hash": "ad003bf37ca8924d0fe7685b1cd3f854",
+    "semantic_hash": "ad003bf37ca8924d0fe7685b1cd3f854"
+  },
+  "kutatas/repok.py": {
+    "mtime": 1791413330.7635508,
+    "seen": 1791489259.0356266,
+    "ast_hash": "65beae041aa9aba0a51c73d24b82791c",
+    "semantic_hash": "65beae041aa9aba0a51c73d24b82791c"
+  },
+  "kutatas/repok_diagnozis.json": {
+    "mtime": 1791413192.5376291,
+    "seen": 1791489259.035628,
+    "ast_hash": "3f4c1ac7a583302296382d2cff22a979",
+    "semantic_hash": "3f4c1ac7a583302296382d2cff22a979"
+  },
+  "kutatas/repok_eredmeny.json": {
+    "mtime": 1791412442.8152454,
+    "seen": 1791489259.0356295,
+    "ast_hash": "145fd9e935957da1c980c73e1af02e99",
+    "semantic_hash": "145fd9e935957da1c980c73e1af02e99"
+  },
+  "kutatas/tobbszoros.py": {
+    "mtime": 1791411804.9445198,
+    "seen": 1791489259.035631,
+    "ast_hash": "44827f110ff27492c30e0676397ac6be",
+    "semantic_hash": "44827f110ff27492c30e0676397ac6be"
+  },
+  "kutatas/valsagvedelem.py": {
+    "mtime": 1791280682.9598858,
+    "seen": 1791489259.0356352,
+    "ast_hash": "c7c024dafcd74dcf74a290025dfda57d",
+    "semantic_hash": "c7c024dafcd74dcf74a290025dfda57d"
+  },
+  "tests/conftest.py": {
+    "mtime": 1791280682.9614701,
+    "seen": 1791489259.0356407,
+    "ast_hash": "61659ad84d0ab95b49e7c0d58f69b617",
+    "semantic_hash": "61659ad84d0ab95b49e7c0d58f69b617"
+  },
+  "tests/fake_ib.py": {
+    "mtime": 1791280682.961741,
+    "seen": 1791489259.0356448,
+    "ast_hash": "60d5f52ef5f06192b88d6a431b05ce78",
+    "semantic_hash": "60d5f52ef5f06192b88d6a431b05ce78"
+  },
+  "tests/konzisztencia.py": {
+    "mtime": 1791280682.962106,
+    "seen": 1791489259.0356462,
+    "ast_hash": "a168277dc6c4a780d6f22a97cebfd250",
+    "semantic_hash": "a168277dc6c4a780d6f22a97cebfd250"
+  },
+  "tests/szintetikus.py": {
+    "mtime": 1791280682.9624598,
+    "seen": 1791489259.0356474,
+    "ast_hash": "40a031b5d65dda74ed78737a426f1a2f",
+    "semantic_hash": "40a031b5d65dda74ed78737a426f1a2f"
+  },
+  "tests/test_backtest.py": {
+    "mtime": 1791280682.9627345,
+    "seen": 1791489259.035649,
+    "ast_hash": "b84c1880d4cae5cb4d4ede5fcd6b2cd9",
+    "semantic_hash": "b84c1880d4cae5cb4d4ede5fcd6b2cd9"
+  },
+  "tests/test_bot.py": {
+    "mtime": 1791280682.9630678,
+    "seen": 1791489259.0356503,
+    "ast_hash": "0244083480074da7b09f26e93df5264f",
+    "semantic_hash": "0244083480074da7b09f26e93df5264f"
+  },
+  "tests/test_ejszakai.py": {
+    "mtime": 1791281048.6020834,
+    "seen": 1791489259.035652,
+    "ast_hash": "360ffdd6650eb63738310717095f4bd1",
+    "semantic_hash": "360ffdd6650eb63738310717095f4bd1"
+  },
+  "tests/test_faktorok.py": {
+    "mtime": 1791486727.103883,
+    "seen": 1791489259.035653,
+    "ast_hash": "020d06ea0dfff78efb72af12924ad0ee",
+    "semantic_hash": "020d06ea0dfff78efb72af12924ad0ee"
+  },
+  "tests/test_forgas.py": {
+    "mtime": 1791280682.9633133,
+    "seen": 1791489259.0356543,
+    "ast_hash": "0ff192e2cb6f7b375e7bb4de7ff9c0f5",
+    "semantic_hash": "0ff192e2cb6f7b375e7bb4de7ff9c0f5"
+  },
+  "tests/test_indulas.py": {
+    "mtime": 1791280682.963548,
+    "seen": 1791489259.035656,
+    "ast_hash": "02f8a50567ca368d5b3d7d2070102219",
+    "semantic_hash": "02f8a50567ca368d5b3d7d2070102219"
+  },
+  "tests/test_kisszamla.py": {
+    "mtime": 1791280683.1325626,
+    "seen": 1791489259.0356574,
+    "ast_hash": "3d8d096a775b496c151767b3608b9ff0",
+    "semantic_hash": "3d8d096a775b496c151767b3608b9ff0"
+  },
+  "tests/test_konzisztencia.py": {
+    "mtime": 1791280683.1353505,
+    "seen": 1791489259.0356588,
+    "ast_hash": "252e06d33b3d46b1b1097768145a93ed",
+    "semantic_hash": "252e06d33b3d46b1b1097768145a93ed"
+  },
+  "tests/test_kotesnaplo.py": {
+    "mtime": 1791280683.1358092,
+    "seen": 1791489259.03566,
+    "ast_hash": "61bd7e1002105e59af8edc5379dd1402",
+    "semantic_hash": "61bd7e1002105e59af8edc5379dd1402"
+  },
+  "tests/test_kronos.py": {
+    "mtime": 1791280683.1362915,
+    "seen": 1791489259.0356615,
+    "ast_hash": "ceefe5f9a1b115de8050783fd65a7fe8",
+    "semantic_hash": "ceefe5f9a1b115de8050783fd65a7fe8"
+  },
+  "tests/test_megbizas.py": {
+    "mtime": 1791490377.684878,
+    "seen": 1791490446.3360522,
+    "ast_hash": "a3ecfe06558c95da2254becc2ab97fdb",
+    "semantic_hash": "a3ecfe06558c95da2254becc2ab97fdb"
+  },
+  "tests/test_napi_rutin.py": {
+    "mtime": 1791280683.1370947,
+    "seen": 1791489259.0356643,
+    "ast_hash": "1ee74f993e789863edf49e6a0ac6d82e",
+    "semantic_hash": "1ee74f993e789863edf49e6a0ac6d82e"
+  },
+  "tests/test_preflight.py": {
+    "mtime": 1791280683.137402,
+    "seen": 1791489259.0356658,
+    "ast_hash": "059ea76a813af7c1bd5c2c9844baef32",
+    "semantic_hash": "059ea76a813af7c1bd5c2c9844baef32"
+  },
+  "tests/test_profilok.py": {
+    "mtime": 1791280683.1376672,
+    "seen": 1791489259.0356672,
+    "ast_hash": "2f4f11cd4c036bd540119e268ffbec40",
+    "semantic_hash": "2f4f11cd4c036bd540119e268ffbec40"
+  },
+  "tests/test_repok.py": {
+    "mtime": 1791413098.0845966,
+    "seen": 1791489259.0356684,
+    "ast_hash": "2d711fd8c81ab18b4d7749e4f3544ee3",
+    "semantic_hash": "2d711fd8c81ab18b4d7749e4f3544ee3"
+  },
+  "tests/test_stressz.py": {
+    "mtime": 1791280683.1380382,
+    "seen": 1791489259.0356717,
+    "ast_hash": "8eb4427206c59d106227101c288f8579",
+    "semantic_hash": "8eb4427206c59d106227101c288f8579"
+  },
+  "tests/test_valsagvedelem.py": {
+    "mtime": 1791280683.2645626,
+    "seen": 1791489259.0356734,
+    "ast_hash": "62ceaf5b000f6ea51bd4768064fad34c",
+    "semantic_hash": "62ceaf5b000f6ea51bd4768064fad34c"
+  },
+  ".github/workflows/tesztek.yml": {
+    "mtime": 1791280682.5149388,
+    "seen": 1791489259.0356746,
+    "ast_hash": "375ba6332ea4f6d67d0a5d7fcd4c9c00",
+    "semantic_hash": "375ba6332ea4f6d67d0a5d7fcd4c9c00"
+  },
+  "bot/BOT.md": {
+    "mtime": 1791280682.5161107,
+    "seen": 1791489259.035676,
+    "ast_hash": "5dd04ccb1852edf2332df967f413dd1e",
+    "semantic_hash": "5dd04ccb1852edf2332df967f413dd1e"
+  },
+  "kronos/FORRAS.md": {
+    "mtime": 1791280682.7966843,
+    "seen": 1791489259.0356774,
+    "ast_hash": "f3466f7cd2727418c5a0e69293dfb3c3",
+    "semantic_hash": "f3466f7cd2727418c5a0e69293dfb3c3"
+  },
+  "kutatas/AWESOME.md": {
+    "mtime": 1791487395.2007692,
+    "seen": 1791489259.0356786,
+    "ast_hash": "851d393340251a36b4895315694b16da",
+    "semantic_hash": "851d393340251a36b4895315694b16da"
+  },
+  "kutatas/EJSZAKAI.md": {
+    "mtime": 1791282013.5755055,
+    "seen": 1791489259.03568,
+    "ast_hash": "950af380126ff40b4d61429dec668ea9",
+    "semantic_hash": "950af380126ff40b4d61429dec668ea9"
+  },
+  "kutatas/EJSZAKAI_ELOREGISZTRACIO.md": {
+    "mtime": 1791280760.548567,
+    "seen": 1791489259.0356812,
+    "ast_hash": "4c88c963f706d0725851e95a9c81eb0d",
+    "semantic_hash": "4c88c963f706d0725851e95a9c81eb0d"
+  },
+  "kutatas/EREDMENYEK.md": {
+    "mtime": 1791486823.4502442,
+    "seen": 1791489259.035683,
+    "ast_hash": "22514ab6ba9cd4840782840e6141350f",
+    "semantic_hash": "22514ab6ba9cd4840782840e6141350f"
+  },
+  "kutatas/EREDMENYEK_KRONOS.md": {
+    "mtime": 1791409598.26868,
+    "seen": 1791489259.0356843,
+    "ast_hash": "5f36c08424831bd1c14b3bca02b88e90",
+    "semantic_hash": "5f36c08424831bd1c14b3bca02b88e90"
+  },
+  "kutatas/FORGAS.md": {
+    "mtime": 1791280682.800238,
+    "seen": 1791489259.0356853,
+    "ast_hash": "4992812b71a35e24c513e0b0c9099583",
+    "semantic_hash": "4992812b71a35e24c513e0b0c9099583"
+  },
+  "kutatas/HIGH_RISK.md": {
+    "mtime": 1791280682.8007758,
+    "seen": 1791489259.0356867,
+    "ast_hash": "cdb8cb6cce325874e6c0d18f84845eda",
+    "semantic_hash": "cdb8cb6cce325874e6c0d18f84845eda"
+  },
+  "kutatas/KISSZAMLA.md": {
+    "mtime": 1791280682.8012154,
+    "seen": 1791489259.0356882,
+    "ast_hash": "3d21156289b38f42e89fca877f299534",
+    "semantic_hash": "3d21156289b38f42e89fca877f299534"
+  },
+  "kutatas/KONZISZTENCIA.md": {
+    "mtime": 1791280682.8016808,
+    "seen": 1791489259.0356894,
+    "ast_hash": "0b1cb81986973ea00a965df0f7150d25",
+    "semantic_hash": "0b1cb81986973ea00a965df0f7150d25"
+  },
+  "kutatas/KRONOS.md": {
+    "mtime": 1791409587.0733216,
+    "seen": 1791489259.0356908,
+    "ast_hash": "1d67349357f41e2b94b42cf27ee767fd",
+    "semantic_hash": "1d67349357f41e2b94b42cf27ee767fd"
+  },
+  "kutatas/REPOK.md": {
+    "mtime": 1791413317.5077918,
+    "seen": 1791489259.0356922,
+    "ast_hash": "996105502021a27978cf2156d035b0a0",
+    "semantic_hash": "996105502021a27978cf2156d035b0a0"
+  },
+  "kutatas/REPOK_ELOREGISZTRACIO.md": {
+    "mtime": 1791411734.8005157,
+    "seen": 1791489259.035694,
+    "ast_hash": "9906af7b347021814676a8719c58e780",
+    "semantic_hash": "9906af7b347021814676a8719c58e780"
+  },
+  "kutatas/VALSAGVEDELEM.md": {
+    "mtime": 1791280682.8025453,
+    "seen": 1791489259.0356953,
+    "ast_hash": "752e629bdd90dc1898ad235f4732a5c3",
+    "semantic_hash": "752e629bdd90dc1898ad235f4732a5c3"
+  },
+  "requirements-test.txt": {
+    "mtime": 1791280682.9605658,
+    "seen": 1791489259.0356967,
+    "ast_hash": "c474bb60f75974a2191a832a170d484d",
+    "semantic_hash": "c474bb60f75974a2191a832a170d484d"
+  },
+  "kutatas/abrak/vagyongorbek.png": {
+    "mtime": 1791214275.3768146,
+    "seen": 1791489259.0356982,
+    "ast_hash": "67f2ae5099cb167bcf9b19b3dc00ec7f",
+    "semantic_hash": "67f2ae5099cb167bcf9b19b3dc00ec7f"
+  }
+}
