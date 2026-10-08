@@ -1,0 +1,365 @@
+klaszter,nev,url,fajta,itelet,indok
+ai-ml,DepthSight,https://github.com/depthsight-pro/depthsight,crypto,nem illik,"Kriptós „trade-to-mine” DePIN token-platform drag-and-drop szerkesztővel és LLM-es stratégiagenerálással. Marketing, nincs benne tesztelhető részvényszabály."
+ai-ml,TradeSight,https://github.com/rmbell09-lang/tradesight,framework,eszkoz,"Alpaca paper-platform indikátor-versenyekkel és éjszakai optimalizálással (túltanulás-gyár), a csomagolt változatát pénzért árulják. Kódot nem veszünk át belőle. Egy ötlete hasznos: a bajnok/kihívó modell, amelyben a kihívók élesítés előtt árnyékban futnak (lásd az eszközöknél)."
+ai-ml,AI Hedge Fund (virattt),https://github.com/virattt/ai-hedge-fund,llm-ai,mar elvetve,"Befektetői szerepekbe bújtatott LLM-ügynökök döntenek, fizetős fundamentum-API-val (financialdatasets.ai). Az LLM-es döntést már elvetettük, és a botba nem is illik."
+ai-ml,FinRL,https://github.com/AI4Finance-Foundation/FinRL,framework,jelolt,"Mély megerősítéses tanulás (RL) a Dow 30-on, a mai tagokkal, 2014-es kezdettel. Maga az RL-ügynök nem illik a rendszerbe: nincs hiteles bizonyíték rá, és nehéz függőséget hozna. A kockázati kapcsolója viszont önálló, tesztelhető ötlet: a Kritzman–Li-féle turbulenciaindex, amely egy küszöb fölött mindent elad. Ebből lett az egyetlen jelölt, megerősítő feltételként a piaci kiszálláshoz."
+ai-ml,FinGPT,https://github.com/AI4Finance-Foundation/FinGPT,llm-ai,nem illik,"Pénzügyi LLM-ek hír- és tweet-szentimenthez. Időpont-helyes hírtörténetünk nincs, LLM pedig nem kerülhet a döntésbe."
+ai-ml,Qlib (Microsoft),https://github.com/microsoft/qlib,framework,mar elvetve,"ML-platform kínai A-részvényekre. Az Alpha158/360 faktorkészletet már elvetettük, mert napi forgást igényel. A LightGBM- és mélyhálós modellek nehéz függőségek, és csak OHLCV-ből nagy amerikai papírokon gyenge az előnyük (a Kronos is rosszabb lett a lendületnél). A PIT-adatbázisa kínai fundamentumokra készült, az RD-Agent pedig LLM."
+ai-ml,Qbot,https://github.com/UFund-Me/Qbot,framework,nem illik,"Kínai A-részvényekre és alapokra írt AI-kereskedőplatform, klasszikus indikátorokkal és ML-demókkal. Az univerzum nem a miénk, és nincs benne új, igazolt szabály."
+ai-ml,VARRD,https://github.com/augiemazza/varrd,analytics,eszkoz,"Fizetős SaaS/MCP-kliens, az „edge-könyvtára” zárt, a jelek nem ellenőrizhetők. A módszertani ötletei hasznosak: minden kipróbált hipotézist megszámol és ujjlenyomattal azonosít, a mintán kívüli adatot csak egyszer lehet felhasználni, és a felfedezés utáni teljesítményt külön méri. Ebből lett a két eszköz-javaslat."
+ai-ml,InvicTrade,https://invictrade.com,other,nem illik,"Marketingoldal: „74%-os történeti találati arányú” AI-jelek, módszertan és ellenőrizhető kód nélkül."
+ai-ml,BullBear,https://github.com/DunkinGuys/bullbear,llm-ai,nem illik,"Közösségi verseny LLM-ügynököknek virtuális pénzzel, Next.js-alkalmazás. Nincs benne kereskedési szabály."
+ai-ml,FinClaw / StratEvo,https://github.com/NeuZhou/finclaw,strategy,nem illik,"Genetikus algoritmus 484 faktoron, de a kód zárt („Get Access”), a repóban csak a README és két kép van. A 100 papíros univerzum a mai S&P 500-ból jön (túlélési torzítás), a közölt 1,47-es Sharpe pedig a 136. generáció legjobbja, vagyis mintán belüli. Ez pontosan az a túltanulás, amit a rendszer kerül."
+ai-ml,OpenFinClaw,https://github.com/cryptoSUN2049/openFinclaw,llm-ai,nem illik,"A repó nem érhető el (privát vagy törölt; a klónozás hitelesítést kért). A leírás szerint LLM-mel, természetes nyelvből generál stratégiákat, kriptóval is. Ez nem illik a rendszerbe."
+ai-ml,StockKit,https://github.com/kentmswood-ui/stockkit,llm-ai,nem illik,"LLM-mel írt napi elemzések e-mailben, mozgóátlag-keresztezéssel, RSI-vel, MACD-vel és Bollinger-szalaggal pontozva. A mozgóátlag-keresztezést már elvetettük, a többi diszkrecionális riport."
+ai-ml,stock-analysis,https://github.com/AdvancingTitans/stock-analysis,llm-ai,nem illik,"LLM-es befektetési elemzőriport-generátor (CLI), nem szabályalapú rendszer. A mi jelentéseink (heti Telegram, backtest-egyezés) determinisztikusak, ennél jobbak."
+ai-ml,oracle3,https://github.com/YichengYang-Ethan/oracle3,crypto,nem illik,"Arbitrázs predikciós piacokon (Kalshi, Polymarket) és Solanán. Nem részvény, és a mi EU-s számlánkról nem is elérhető."
+ai-ml,Eterna,https://github.com/EternaHybridExchange/eterna-ai,crypto,nem illik,Kripto örökjáradékos határidős (perp) tőzsde MCP-felülete. Kriptót nem kereskedünk.
+ai-ml,Inalpha,https://github.com/mirror29/inalpha,llm-ai,nem illik,"LLM-ügynök keretrendszer AGPL licenccel, Postgres/TimescaleDB-vel és Mastrával (nehéz). A faktoridőzítése a gördülő Rank IC alapján mindig a „most működő” faktort választja. Nálunk az alternatív OHLCV-jelek egyenként mind gyengébbek voltak 3 papíron a 12-1 momentumnál, így a köztük való váltogatás adatbányászat lenne. A hipotézisnaplózás ötlete bekerült a kísérletnapló-eszközbe."
+ai-ml,TraderHarness,https://github.com/HephaestLab/TraderHarness,llm-ai,nem illik,"A-részvényes backtest-környezet LLM-ügynököknek, adatszivárgás (kontamináció) ellen. Csak LLM-es döntésnél számít, azt pedig elvetettük."
+ai-ml,Algorier,https://algorier.com,other,nem illik,"No-code „vibe-trading” marketingoldal és stratégia-piactér, főleg forexre, CFD-re és kriptóra. Nincs benne ellenőrizhető módszer."
+ai-ml,ml-quant-trading,https://github.com/initial-d/ml-quant-trading,framework,mar elvetve,"PyTorch-alapú, 213 faktoros napi ML-rendszer A-részvényekre (limitárak maszkolása, CSI 300). Ez lényegében az elvetett alpha101/qlib158-féle, napi forgású faktorkészlet. Az ötletes, „megmérgezett jövőt” használó invariáns-tesztjét nem kell átvenni, mert nálunk már megvan (test_repok.py, test_ejszakai.py)."
+ai-ml,TradingGym,https://github.com/Yvictor/TradingGym,framework,nem illik,"OpenAI Gym-stílusú RL-környezet tickadatra (tajvani határidős), 2023 óta nem fejlesztik. Nincs benne szabály vagy bizonyíték."
+ai-ml,Stock Trading Bot using Deep Q-Learning,https://github.com/pskrunner14/trading-bot,strategy,nem illik,"Oktató DQN-játékprogram egyetlen részvényre, 2020 óta nem fejlesztik. Időpont-helyes univerzum és költségek nélkül fut, nem bizonyíték semmire."
+frameworks,the0,https://github.com/alexanderwanyoike/the0,framework,nem illik,"Docker-alapú futtatókörnyezet botoknak, legalább 4 GB memória kell hozzá. A botot most a Windows Feladatütemező, az IBC és a STOP-fájl kezeli, ez elég. Nincs benne stratégia."
+frameworks,aat,https://github.com/AsyncAlgoTrading/aat,framework,nem illik,"Aszinkron keretrendszer, főleg kriptotőzsdékhez. Saját motorunk és saját IB-végrehajtásunk van, ez nem adna hozzá semmit."
+frameworks,barter-rs,https://github.com/barter-rs/barter-rs,framework,nem illik,"Rust nyelvű, kriptóra kihegyezett élő/backtest motor. Nyelv és piac sem illik."
+frameworks,bt,https://github.com/pmorissette/bt,framework,nem illik,"Python backtest-könyvtár (algo-fa) és az ffn statisztikái. A példái (SMA-trend, célvolatilitás, ERC/inverz volatilitás, követési hiba) mind lefedettek vagy elvetettek. Időpont-helyes univerzum és LOC-modell nincs benne, a saját motorunk többet tud."
+frameworks,Better Quant,https://github.com/byrnexu/betterquant,framework,nem illik,C++ kripto- és kínai piaci kereskedőrendszer. Nem releváns.
+frameworks,Botvana,https://github.com/featherenvy/botvana,framework,nem illik,"Rust, alacsony késleltetésű kripto-árjegyzés. Nem releváns."
+frameworks,backtrader,https://github.com/mementum/backtrader,framework,nem illik,"Régi, alig karbantartott eseményvezérelt motor. Az IB-kapcsolata elavult könyvtárra épül, a botunk ib_async-ot használ. Nincs benne új ötlet."
+frameworks,backtesting.py,https://github.com/kernc/backtesting.py,framework,nem illik,"Egyetlen papírra írt backtester. Portfólió-szintű, időpont-helyes rangsorolásra alkalmatlan."
+frameworks,FlashFunk,https://github.com/HFQR/FlashFunk,framework,nem illik,Rust HFT-futtatókörnyezet kínai határidős piacra. A README szinte üres.
+frameworks,QuantFabric,https://github.com/QuantFabric/QuantFabric,framework,nem illik,"Kínai határidős és A-részvény piacra írt, közepes és nagy frekvenciás C++ rendszer. Nem releváns."
+frameworks,gobacktest,https://github.com/gobacktest/gobacktest,framework,nem illik,"Go nyelvű, a README szerint megszűnt projekt."
+frameworks,Hikyuu,https://github.com/fasiondog/hikyuu,framework,nem illik,"Kínai A-részvényekre írt C++/Python keretrendszer. Az egyetlen érdekes eleme, hogy a rendszer csak akkor kereskedik, ha a saját tőkegörbéje a mozgóátlaga fölött van. Ez a már elvetett trailing stop / abszolút momentum család közeli rokona, és a SPY SMA200 szabály mellett nagyrészt átfedés."
+frameworks,Investing Algorithm Framework,https://github.com/coding-kitties/investing-algorithm-framework,framework,nem illik,"Főleg kriptóra írt keretrendszer irányítópulttal és MCP-szerverrel. A Monte Carlo permutációs tesztje (véletlenül átrendezett árfolyampályák) új null-hipotézis lenne. A meglévő véletlen kontrollok, a blokk-bootstrap, a PBO és a DSR mellett viszont nem segítene dönteni, az időpont-helyes tagság mellett pedig bonyolult jól megcsinálni."
+frameworks,lumibot,https://github.com/Lumiwealth/lumibot,framework,nem illik,"Backtest és élő kereskedés, de a README nagyrészt affiliate- és BotSpot-reklám. Fizetős Polygon-adatra épül, és nincs benne új szabály."
+frameworks,nautilus_trader,https://github.com/nautechsystems/nautilus_trader,framework,mar megvan,"A REPOK.md már átnézte: a biztonsági ötletei (limitár kerekítése, OCA-csoport, vészfék, duplaküldés-védelem) megvannak, nem vettünk át belőle semmit."
+frameworks,PyBroker,https://github.com/edtechre/pybroker,framework,mar megvan,"ML-központú motor bootstrapolt mutatókkal és walk-forwarddal. A stacionárius blokk-bootstrap és a Deflated Sharpe már benne van az ejszakai.py-ban. A walk-forward itt nem kell, mert a szabályok rögzítettek, nincs mit illeszteni."
+frameworks,QuantConnect Lean,https://github.com/QuantConnect/Lean,framework,nem illik,"Nagy C#/Docker platform IB-kapcsolattal. Az adatok és a fundamentumok a felhőhöz kötöttek, helyben nem ingyenesek. A saját motor és a bot–motor konzisztencia-teszt már lefedi, amit adna."
+frameworks,QUANTAXIS,https://github.com/QUANTAXIS/QUANTAXIS,framework,nem illik,"Kínai piacra írt adat-, backtest- és kereskedési rendszer. Nem releváns."
+frameworks,Rqalpha,https://github.com/ricequant/rqalpha,framework,nem illik,Kínai A-részvény backtest-keretrendszer. Nem releváns.
+frameworks,quanttrader,https://github.com/letianzj/quanttrader,framework,nem illik,"Eseményvezérelt backtest és élő IB-kereskedés, LOC-megbízást is tud. A mi botunk ezt már tudja, tesztekkel és paper-védelemmel. Nincs benne új stratégia."
+frameworks,qf-lib,https://github.com/quarkfin/qf-lib,framework,nem illik,"Eseményvezérelt backtester PDF-jelentésekkel. Bloomberg- és Quandl-adatra épül, a WeasyPrint/GTK nehéz függőség. Az előretekintés elleni védelem és a jelentéskészítés nálunk már megvan."
+frameworks,sdoosa-algo-trade-python,https://github.com/sreenivasdoosa/sdoosa-algo-trade-python,framework,nem illik,"Kezdőknek szóló, indiai brókerre (Zerodha) írt napon belüli oktatóprojekt."
+frameworks,vnpy,https://github.com/vnpy/vnpy,framework,nem illik,"Kínai piacra szabott platform. Van IB-kapuja, de a mi botunkhoz nem ad semmit."
+frameworks,WonderTrader,https://github.com/wondertrader/wondertrader,framework,nem illik,"Intézményi, C++ magú kínai határidős és részvény keretrendszer. Nem releváns."
+frameworks,zvt,https://github.com/zvtvz/zvt,framework,nem illik,"Moduláris faktor-keretrendszer, főleg A- és hongkongi részvényekre. Nincs benne időpont-helyes amerikai adat, sem új szabály."
+frameworks,zipline,https://github.com/quantopian/zipline,framework,nem illik,A Quantopian 2020-as megszűnése óta elhagyott motor. A Pipeline-ötlete (keresztmetszeti rangsor) nálunk már megvan.
+frameworks,PandoraTrader,https://github.com/pegasusTrader/PandoraTrader,framework,nem illik,Kínai CTP nagyfrekvenciás platform. Nem releváns.
+frameworks,hftbacktest,https://github.com/nkaz001/hftbacktest,framework,nem illik,Tickadatos HFT- és árjegyzés-backtest sorbanállással. Napi döntésnél és LOC-nál értelmetlen.
+frameworks,flashalpha-fill-simulator,https://github.com/FlashAlpha-lab/flashalpha-fill-simulator,framework,nem illik,"Opciós spreadek limitár-teljesülését szimulálja, és egy fizetős API reklámja. Opciót nem kereskedünk."
+frameworks,Cipher,https://github.com/nanvel/cipher-bt,framework,nem illik,Kriptóra szabott backtester pozícióigazítással és trailing take-profittal. Nem releváns.
+frameworks,Gunbot Quant,https://github.com/GuntharDeNiro/gunbot-quant,framework,nem illik,"A kereskedelmi Gunbot kísérőalkalmazása. A szűrő-heurisztikái (volatilitás-konzisztencia, forgalomkoncentráció) mögött nincs publikált bizonyíték, és a frog-in-the-pan / volumenszűrő családhoz hasonlítanak, amit már elvetettünk."
+frameworks,PythonTradingFramework,https://github.com/JustinGuese/python_tradingbot_framework,framework,eszkoz,"Kubernetes, yfinance és TA-indikátorok, ez nem kell. Hasznos viszont a mérési elve: a botokat a benchmarkhoz mért, bétával korrigált alfa és annak t-értéke szerint ítéli meg, nem a nyers hozam vagy a Sharpe alapján. Ezt eszközként javaslom (SPY-alfa a backtestben és a heti jelentésben)."
+frameworks,Tradingview Screener API,https://github.com/jmargieh/tradingview-screener,data,nem illik,"Nem hivatalos TradingView-lekérdező TypeScriptben. Csak pillanatnyi adatot ad, időpont-helyes historikus adatot nem, és a felhasználási feltételek miatt is kockázatos."
+frameworks,QTradeX,https://github.com/squidKid-deluxe/QTradeX-Algo-Trading-SDK,crypto,nem illik,Kripto-botokra szabott SDK. Nem releváns.
+frameworks,FinHack,https://github.com/FinHackCN/finhack,framework,nem illik,"Kínai A-részvény faktorbányász keretrendszer. A szerző szerint épp átírja, a kód nem fut."
+frameworks,pysystemtrade,https://github.com/robcarver17/pysystemtrade,framework,eszkoz,"Határidős trendkövetés IB-n. A stratégiák (EWMAC, volatilitás-célzás) nálunk elvetettek, a pozíció-pufferelés, az egyeztetés és a kötéslimit pedig megvan. Új és hasznos viszont a beérkező árak ugrásvizsgálata: a napi átlagos abszolút változás 8-szorosa fölött gyanús, és csak másik forrással ellenőrizve fogadja el. Ezt eszközként javaslom a SPY-ra és a döntési adatokra."
+frameworks,finmarketpy,https://github.com/cuemacro/finmarketpy,framework,nem illik,Devizapiaci trendkövetés és elemzés. Nem releváns a részvényválasztáshoz.
+frameworks,vectorbt,https://github.com/polakowo/vectorbt,framework,nem illik,"Gyors, Numba-alapú vektoros backtest. A saját időpont-helyes motorunkat nem érdemes rá cserélni, és nehéz függőség."
+frameworks,fund-strategy,https://github.com/SunshowerC/fund-strategy,framework,nem illik,Kínai befektetési alapok rendszeres vásárlását (DCA) tesztelő TypeScript eszköz. Nem releváns.
+frameworks,fastquant,https://github.com/enzoampil/fastquant,framework,nem illik,Backtrader-burkoló egyszerű indikátoros stratégiákkal. Nincs benne új ötlet.
+frameworks,Manifold-BT,https://github.com/manifoldbt/manifoldbt,framework,mar megvan,"Rust magú vektoros motor walk-forwarddal, Monte Carlóval és előretekintés-felismeréssel. Ezeket nálunk a konzisztencia-teszt, a véletlen kontrollok, a bootstrap és a PBO már lefedik. A példái kriptós perpetual futures, a GPU-s rész fizetős."
+frameworks,basana,https://github.com/gbeced/basana,crypto,nem illik,Kriptóra szabott aszinkron keretrendszer.
+frameworks,c-binance-future-quant,https://github.com/Melelery/c-binance-future-quant,crypto,nem illik,"Binance-határidős architektúra, stratégia nélkül."
+frameworks,triangular-arbitrage2,https://github.com/zlq4863947/triangular-arbitrage2,crypto,nem illik,Kripto háromszög-arbitrázs.
+frameworks,bTrader,https://github.com/gabriel-milan/btrader,crypto,nem illik,Binance háromszög-arbitrázs bot.
+frameworks,crypto-crawler-rs,https://github.com/crypto-crawler/crypto-crawler-rs,crypto,nem illik,Kripto ajánlati könyv- és kötésgyűjtő.
+frameworks,cryptotrader-core,https://github.com/monomadic/cryptotrader-core,crypto,nem illik,Kriptotőzsde REST-kliens Rustban.
+frameworks,openlimits,https://github.com/nash-io/openlimits,crypto,nem illik,Kriptotőzsde API-réteg Rustban.
+frameworks,Freqtrade,https://github.com/freqtrade/freqtrade,crypto,mar megvan,"Csak kriptó. A hasznos eszköz-ötletei nálunk már megvannak: Telegram-vezérlés, védelmek (veszteségfék, vészfék). Az előretekintés-vizsgálatát a bot–motor konzisztencia-teszt kiváltja: a szerver csak a t. napig lát adatot, és 200 napból 200-on egyezik a motorral."
+frameworks,Hummingbot,https://github.com/hummingbot/hummingbot,crypto,nem illik,Kripto-árjegyzés kliens.
+frameworks,Jesse,https://github.com/jesse-ai/jesse,crypto,nem illik,Kripto kereskedési keretrendszer.
+frameworks,OctoBot,https://github.com/Drakkar-Software/OctoBot,crypto,nem illik,Kripto-bot webes felülettel és felhős reklámmal.
+frameworks,DeepAlpha,https://github.com/stefanoviana/deepalpha,crypto,nem illik,"Kriptós ML-bot. A „70–85%-os pontosság” marketing-állítás, nem ellenőrizhető bizonyíték."
+frameworks,Kelp,https://github.com/stellar/kelp,crypto,nem illik,Árjegyző bot a Stellar DEX-re és kriptotőzsdékre.
+frameworks,exc,https://github.com/Nouzan/exc,crypto,nem illik,Tőzsdei absztrakciós réteg Rustban (kripto).
+frameworks,MyCryptoBot,https://github.com/diogomatoschaves/MyCryptoBot,crypto,nem illik,Binance-ra írt mikroszolgáltatásos kripto-bot.
+frameworks,godzilla.dev,https://godzilla.dev,crypto,nem illik,Kripto funding-rate arbitrázs és árjegyzés C++-ban.
+alpha,"quant-trading (je-suis-tm), #15 VIX Calculator anchor",https://github.com/je-suis-tm/quant-trading#15-vix-calculator,strategy,nem illik,"Egy eszközre szabott technikai jelek, főleg deviza, határidős és opciós példák: MACD, RSI, Bollinger, Parabolic SAR, Dual Thrust, London Breakout, Heikin-Ashi, Shooting Star, opciós straddle, VIX-számítás. Nem keresztmetszeti részvényválasztás. A mozgóátlag- és kitöréses része már elvetett ötletek közeli másolata."
+alpha,analyzingalpha,https://github.com/leosmigel/analyzingalpha,resource,nem illik,"Egy blog oktatókódjai. A README csak egy Git LFS mutató, érdemi tartalom nincs benne. Nincs olyan konkrét szabály, ami ide illene."
+alpha,Finance (shashankvemuri),https://github.com/shashankvemuri/Finance,framework,nem illik,"Általános eszköztár indikátorokkal, szűrőkkel (Minervini, relatív erő, Green Line), egyszerű backtesttel. A README szerint a fundamentumok és az indextagság csak mai pillanatkép, nem időpont-helyes. A szűrők mozgóátlag- és 52 hetes csúcs alapúak, ezek már elvetett ötletek közeli másolatai."
+alpha,ThetaGang,https://github.com/brndnmtthws/thetagang,broker,jelolt,"Maga a stratégia (wheel, opcióírás) tiltott. A „cash management” funkciója viszont jó ötlet: a szabad készpénzt pénzpiaci jellegű alapba teszi. Az IBKR az első 10 000 USD-re nem fizet kamatot, így a KINT-időszakokban (az idő 18%-a) az 5000 USD-s számla semmit nem keres. Ebből lett az 1. jelölt. Az IBC-s automatikus bejelentkezés már benne van a BOT.md-ben."
+alpha,Reddit: the wheel (triple income) strategy,https://www.reddit.com/r/options/comments/a36k4j/the_wheel_aka_triple_income_strategy_explained/,resource,nem illik,"Fedezett call és cash-secured put írása. Opcióírás, ezért tiltott."
+alpha,PyTrendFollow,https://github.com/chrism2671/PyTrendFollow,strategy,nem illik,"Határidős trendkövetés (Quandl-adat, kontraktusgörgetés). Nem részvény, és határidős termék nem is vehető ezen a számlán."
+alpha,czsc (缠论),https://github.com/waditu/czsc,analytics,nem illik,"Kínai „Chan-elmélet” szerinti alakzatfelismerés A-részvényekre és határidősökre. Nincs mögötte publikált, nyugati piacon ellenőrzött bizonyíték."
+alpha,volest (volatility-trading),https://github.com/jasonstrimpel/volatility-trading,analytics,nem illik,"OHLC-alapú volatilitásbecslők (Garman-Klass, Parkinson, Yang-Zhang) opciós kereskedéshez. A volatilitásra épülő szabályokat (célzás, inverz súlyozás, percentilis) már elvetettük. Riporthoz a sima szórás is elég, külön könyvtár nem kell."
+alpha,"quant-trading (je-suis-tm), második bejegyzés",https://github.com/je-suis-tm/quant-trading,strategy,nem illik,"Ugyanaz a repó, mint az első sorban: egy eszközre szabott indikátoros és opciós példák. Keresztmetszeti szabály nincs benne."
+alpha,fmzquant/strategies (kínai stratégiagyűjtemény),https://github.com/fmzquant/strategies,strategy,nem illik,"Egy kínai platform stratégiái, főleg kripto és határidős, ráadásul egyetlen óriási README-ben. Napi, csak long, nagy amerikai részvényekre illő szabály nincs benne."
+alpha,BigBrotherTrade/trader,https://github.com/BigBrotherTrade/trader,broker,nem illik,"Kínai határidős piac (CTP-átjáró, Django-felület). Nem releváns."
+alpha,QuantsPlaybook (hugo2046),https://github.com/hugo2046/QuantsPlaybook,strategy,mar elvetve,"Kínai brókerkutatások újraszámolásai A-részvényeken, többnyire 20 napos fordulós tényezők. Végignéztem a relevánsakat. A „magas minőségű lendület” = béka a fazékban (elvetve). Az amplitúdó szerint szétvágott lendület ugyanez a folytonos/ugrásszerű hír gondolat (elvetve). Az STR/kiugró hozam és az idioszinkratikus volatilitás a MAX-szűrő közeli másolata. A CGO/rendelkezési hatás közel áll az 52 hetes csúcshoz, és forgási sebesség kellene hozzá (részvényszám nincs). Az RSRS és a ICU/aligátor-vonalas piaci időzítésre csak A-részvényes bizonyíték van. Az NH-NL piaci szélesség a gyorsabb ki-be lépés már elvetett céljait szolgálná. A CSCV/PBO már megvan (REPOK.md)."
+alpha,torchquantum,https://github.com/nymath/torchquantum,framework,nem illik,"PyTorch-os, WorldQuant-operátoros backtest-keret. Csak keret, alfa nincs benne. A saját pit_backtest motor elég."
+alpha,OpenAlpha,https://github.com/caoruicn/openalpha,framework,nem illik,"WebSim-szerű C++ szimulátor statisztikai arbitrázshoz (long-short). A repó most nem érhető el (403). Keret, és short ügyleteket feltételez."
+alpha,stock (xcycharles),https://github.com/xcycharles/stock,strategy,mar elvetve,"Alpha101/GTJA191 kód A-részvényekre, Fama-MacBeth és pairs. Az alpha101/gtja191 tényezőcsomagot és a pairs/short ügyleteket már elvetettük."
+alpha,AlphaGen,https://github.com/RL-MLDM/alphagen,llm-ai,mar elvetve,"Képletes alfák automatikus bányászata megerősítéses tanulással és LLM-mel, Qlib/A-részvény adaton. Ez az elvetett gépi tényezőcsomagok (qlib158/alpha101) és az LLM-döntés irányába visz, és óriási többszörös tesztelési torzítással jár. 3 papírnál ez biztos túltanulás."
+alpha,Genetic-Alpha,https://github.com/Morgansy/Genetic-Alpha,llm-ai,mar elvetve,"Genetikus programozással képletes tényezőket bányászik IC-re optimalizálva. Ugyanaz a túltanulási csapda, mint az elvetett tényezőcsomagoknál."
+alpha,alpha_examples (wukan1986),https://github.com/wukan1986/alpha_examples,analytics,mar elvetve,"Polars-alapú kifejezésdemó Alpha101/191-gyel és genetikus programozással, plusz egy alphalens-szerű elemző. A tényezőcsomagok már elvetettek. Az egytényezős elemzést a projekt saját tesztjei (K4, Fama-MacBeth, PBO) már tudják, polars-függőség nem kell."
+alpha,InvesTool,https://github.com/axiaoxin-com/investool,analytics,nem illik,Go nyelvű kínai fundamentális szűrő és alapválasztó (4433-szabály) A-részvényekre és kínai befektetési alapokra. Nem releváns.
+alpha,Sequoia (A股选股),https://github.com/sngyai/Sequoia#sequoia%E9%80%89%E8%82%A1%E7%B3%BB%E7%BB%9F,strategy,mar elvetve,"A-részvényes szűrők: teknős (20 napos csúcs), mozgóátlag + forgalmi kitörés, RPS-kitörés, zászlóalakzat, limit-up minták. Mind kitörés- vagy relatív erő alapú, a már elvetett kitörés, 52 hetes csúcs és mozgóátlag közeli másolatai."
+alpha,ValueInvest (wangzhe3224),https://github.com/wangzhe3224/valueinvest,analytics,jelolt,"Maga a könyvtár nem használható: yfinance, stockanalysis és macrotrends pillanatképből dolgozik, nem időpont-helyes. A gyorsjelentés- és trendmodulja vezetett a 2. jelölthöz: a gyorsjelentésre adott piaci reakciót ingyenes SEC-időbélyeggel lehet visszatesztelni. A Piotroski/Beneish/eredményelhatárolás-szűrők nagy papíroknál 2000 után gyengék, ezért nem javaslom őket."
+alpha,The Microprice (Stoikov),https://github.com/sstoikov/microprice/tree/master,analytics,nem illik,"Ajánlati könyvből becsült „igazi” ár, nagyfrekvenciás kereskedéshez. A bot záróáras (LOC) megbízásokat használ, ajánlati könyv adata nincs. Nem releváns."
+alpha,Blackbird,https://github.com/butor/blackbird,crypto,nem illik,"Bitcoin-arbitrázs long-short pozícióval. Kripto, és short. A repó most nem is érhető el (403)."
+alpha,bitcoin-arbitrage,https://github.com/maxme/bitcoin-arbitrage,crypto,nem illik,Tőzsdék közti kriptoarbitrázs-figyelő. Kripto.
+alpha,R2 Bitcoin Arbitrager,https://github.com/bitrinjani/r2,crypto,nem illik,Kripto-arbitrázs bot Node.js-ben. Kripto.
+alpha,polymm,https://github.com/kachence/polymm,crypto,nem illik,"Árjegyzés a Polymarket sportpiacain. Előrejelzési piac és kripto-tárca, nem részvény."
+analytics,Cvxpy,https://github.com/cvxpy/cvxpy,analytics,nem illik,"Konvex optimalizáló. 3 papírnál nincs mit optimalizálni, a súlyozási ötleteket (inverz volatilitás, HRP, kockázati paritás) már elvetettük."
+analytics,jax,https://github.com/google/jax,other,nem illik,"GPU-s automatikus deriválás. A napi, 3 papíros motorhoz nem kell."
+analytics,Numpy,https://github.com/numpy/numpy,other,mar megvan,A motor és a szerver már erre épül.
+analytics,trade-frame,https://github.com/rburkholder/trade-frame,framework,nem illik,"C++-os IB + IQFeed keretrendszer Telegrammal. Ez nálunk Pythonban (ib_async) már megvan, és az IQFeed fizetős adatforrás."
+analytics,Scipy,https://github.com/scipy/scipy,other,eszkoz,"Általános tudományos könyvtár. A szükséges statisztika (normáleloszlás, Newey–West, bootstrap) saját kóddal már megvan, új függőségként nem kell."
+analytics,statsmodels,https://github.com/statsmodels/statsmodels/,analytics,eszkoz,"A Newey–West és a bootstrap saját kóddal megvan. A Markov-váltós (HMM) piaci rezsim gyakorlatilag volatilitás-rezsim, vagyis az elvetett volatilitás-percentilis és pánikszűrő közeli rokona, ezért nem jelölt."
+analytics,PyMC,https://github.com/pymc-devs/pymc,analytics,eszkoz,"Bayes-modellezés. A blokk-bootstrapos bizonytalanságbecslés már megvan, ez nem adna új döntési információt."
+analytics,DEAP,https://github.com/DEAP/deap,other,nem illik,"Genetikus algoritmus, vagyis paraméterbányászat. Pont azt a túltanulást gyártaná, amit a PBO-val mérünk."
+analytics,Pandas,https://github.com/pandas-dev/pandas,other,mar megvan,Már használjuk.
+analytics,Polars,https://github.com/pola-rs/polars,other,nem illik,"Gyorsabb DataFrame-könyvtár, de a motor elég gyors. Az átírás kockázat, haszon nélkül."
+analytics,FireDucks,https://fireducks-dev.github.io/,other,nem illik,Pandas-gyorsító. Nincs sebességproblémánk.
+analytics,Hugging Face,https://github.com/huggingface/,llm-ai,mar elvetve,"Modellplatform. Innen jött a Kronos is, amit elvetettünk (anti-momentum), LLM pedig nem dönthet."
+analytics,LangChain,https://github.com/langchain-ai/langchain,llm-ai,mar elvetve,"LLM-alkalmazás keretrendszer. Az LLM-es döntést elvetettük, determinisztikus botba nem illik."
+analytics,Scikit-learn,https://github.com/scikit-learn/scikit-learn,analytics,nem illik,Gépi tanulás napi faktorhalmazokon (alpha101/qlib158 típus) már elvetve. 3 papíros döntésnél csak zajt illesztene.
+analytics,JAX (másodszor listázva),https://github.com/google/jax,other,nem illik,"Ugyanaz, mint fent: GPU-s autodiff, nem kell."
+analytics,Pytorch,https://github.com/pytorch/pytorch,llm-ai,mar megvan,Csak a már elvetett Kronos-kutatáshoz kellett (opcionális). A botba nem kerülhet.
+analytics,Keras,https://github.com/keras-team/keras,llm-ai,nem illik,Mélytanulás. 3 papíros napi döntéshez nincs bizonyított előnye.
+analytics,TensorFlow,https://github.com/tensorflow/tensorflow,llm-ai,nem illik,"Mélytanulás, mint fent."
+analytics,Rustworkx,https://github.com/Qiskit/rustworkx/tree/main,other,nem illik,"Gráfkönyvtár, nincs rá szükség."
+analytics,Networkx,https://github.com/networkx/networkx,other,nem illik,"Korrelációs hálózatra / klaszterezésre lehetne használni, de a korrelációs és a szektorkorlát változatait már teszteltük."
+analytics,Ray,https://github.com/ray-project/ray,other,nem illik,Elosztott számítás. A backtest egy gépen percek alatt lefut.
+analytics,csp (Point72),https://github.com/Point72/csp/tree/main,other,nem illik,Valós idejű streamfeldolgozás. Napi záróáras döntéshez fölösleges.
+analytics,Dask,https://github.com/dask/dask,other,nem illik,"Párhuzamos DataFrame. Az adatméret (~970 ticker, napi adat) ezt nem indokolja."
+analytics,Spark,https://github.com/apache/spark,other,nem illik,"Big data motor, túlméretezett."
+analytics,Hamilton,https://github.com/dagworks-inc/hamilton,other,nem illik,Adatfolyam-keretrendszer. A meglévő szkriptstruktúrához csak bonyolítást adna.
+analytics,Incremental (JaneStreet),https://github.com/janestreet/incremental,other,nem illik,"OCaml inkrementális számítás, nem releváns."
+analytics,Joblib,https://github.com/joblib/joblib,other,eszkoz,"Párhuzamos futtatás a bootstrap- és változatfuttatásokhoz. A standard multiprocessing is elég, új függőség nem kell."
+analytics,Tributary,https://github.com/timkpaine/tributary,other,nem illik,"Reaktív streamgráfok, nem kell."
+analytics,GraphKit,https://github.com/yahoo/graphkit,other,nem illik,Inaktív számítási gráf könyvtár.
+analytics,Man MDF,https://github.com/man-group/mdf,other,nem illik,Inaktív adatfolyam-eszköz.
+analytics,Anchors - C++,https://github.com/oluwatimilehin/anchors,other,nem illik,Inaktív C++ inkrementális számítás.
+analytics,Anchors - Rust,https://github.com/lord/anchors,other,nem illik,Inaktív Rust inkrementális számítás.
+analytics,Loman,https://github.com/janushendersonassetallocation/loman,other,nem illik,"Inaktív számítási gráf, nem kell."
+analytics,cython,https://github.com/cython/cython,other,nem illik,C-kiterjesztés fordító. Nincs sebességproblémánk.
+analytics,numba,https://github.com/numba/numba,other,eszkoz,"Gyorsíthatná a motor napi ciklusát, de nincs rá szükség, és új függőség lenne."
+analytics,pybind11,https://github.com/pybind/pybind11,other,nem illik,"C++–Python kötés, nem releváns."
+analytics,pyo3,https://github.com/PyO3/pyo3,other,nem illik,"Rust–Python kötés, nem releváns."
+analytics,CuPy,https://github.com/cupy/cupy/,other,nem illik,"GPU-s tömbkönyvtár, nem kell."
+analytics,CuDF,https://github.com/rapidsai/cudf,other,nem illik,"GPU-s DataFrame, nem kell."
+analytics,codon,https://github.com/exaloop/codon,other,nem illik,"Python-fordító, nem kell."
+analytics,Bottleneck,https://github.com/pydata/bottleneck,other,nem illik,"Gyors numpy-függvények, nincs rá szükség."
+analytics,NumExpr,https://github.com/pydata/numexpr,other,nem illik,"Kifejezés-gyorsító, nincs rá szükség."
+analytics,pandarallel,https://github.com/nalepae/pandarallel,other,nem illik,"Pandas-párhuzamosítás, nincs rá szükség."
+analytics,py-spy,https://github.com/benfred/py-spy,other,eszkoz,"Profilozó. Csak akkor hasznos, ha valami lassú lesz. Jelenleg nem kell."
+analytics,pyinstrument,https://github.com/joerick/pyinstrument,other,eszkoz,"Profilozó, mint fent. Jelenleg nem kell."
+analytics,Memray,https://github.com/bloomberg/memray,other,eszkoz,Memóriaprofilozó. Jelenleg nincs memóriaprobléma.
+analytics,ndarray,https://github.com/rust-ndarray/ndarray,other,nem illik,"Rust tömbkönyvtár, nem releváns."
+analytics,faer,https://github.com/sarah-ek/faer-rs,other,nem illik,"Rust lineáris algebra, nem releváns."
+analytics,DataFrame (C++),https://github.com/hosseinmoein/DataFrame,other,nem illik,"C++ DataFrame, nem releváns."
+analytics,Vaex,https://github.com/vaexio/vaex,other,nem illik,"Memórián kívüli DataFrame, az adatméret ezt nem indokolja."
+analytics,Modin,https://github.com/modin-project/modin,other,nem illik,"Pandas-gyorsító, nincs rá szükség."
+analytics,Koalas,https://github.com/databricks/koalas,other,nem illik,"Pandas API Sparkon. Archivált, és nem kell."
+analytics,alphalens (Fork),https://github.com/wangzhe3224/alphalens,analytics,eszkoz,"Faktor-tearsheet (rang-IC, kvantilis-hozamok, forgás). Saját rang-IC kódunk már van (kutatas/kronos_ertekeles.py). Az ötletéből olcsó momentum-egészségmonitor lehetne (lásd tooling), maga a csomag nem kell."
+analytics,ffn,https://github.com/pmorissette/ffn,analytics,mar megvan,"Teljesítménymutatók (CAGR, Sharpe, Calmar, visszaesés). A motor ezeket már számolja."
+analytics,honest-signals,https://github.com/MarvinRey7879/honest-signals,analytics,nem illik,"Egy fizetős API (patternfetch) kliense chartalakzatok kiértékelésére. A saját mérése szerint US részvényeken a 60 cellából egyik sem ver alakzat nélküli alapszintet, ami megerősíti, hogy alakzat-alapú szabályt nem érdemes tesztelni."
+analytics,Jacobian,https://github.com/morluto/jacobian,llm-ai,nem illik,Matematikai műveletszótár MCP-szerverként AI-ügynököknek. Kereskedési szabályhoz nem ad semmit.
+analytics,Lacuna,https://github.com/eyenoticeall/Lacuna,analytics,eszkoz,"Validációs könyvtár: PBO, DSR, White Reality Check, Hansen SPA, kísérletnapló, költségérzékenység. A PBO, a DSR és a blokk-bootstrap nálunk már megvan. A Reality Check/SPA és a hozzáfűzős kísérletnapló hiányzik: ezeket érdemes saját kóddal átvenni (lásd tooling). A csomag maga alfa (0.14.1), ne kerüljön a repóba."
+analytics,quantstats,https://github.com/ranaroussi/quantstats,analytics,mar megvan,"HTML tearsheet. A releváns részek megvannak: CAGR/Sharpe/Calmar, gördülő 1 és 3 éves ablakok a SPY-hoz (EJSZAKAI.md), PDF-riport, heti Telegram-jelentés. Csak seaborn- és yfinance-függőséget hozna."
+analytics,TA-Lib,https://ta-lib.org,analytics,nem illik,"Indikátorkönyvtár. A mozgóátlag-keresztezést, a volatilitás-percentilist és a fel/le napok számát már elvetettük. A szükséges SMA200 és ATR saját kóddal megvan."
+analytics,TA-Lib Python Wrapper,https://github.com/mrjbq7/ta-lib,analytics,nem illik,"C-fordítást igénylő függőség lenne olyan indikátorokhoz, amelyekre nincs szükség."
+analytics,TA-Lib Go Port,https://github.com/markcheno/go-talib,analytics,nem illik,"Go nyelvű, nem releváns."
+analytics,TA-Lib Rust Wrapper,https://github.com/CLevasseur/ta-lib-rust,analytics,nem illik,"Rust nyelvű, nem releváns."
+analytics,ta-rust,https://github.com/greyblake/ta-rs,analytics,nem illik,"Rust indikátorok, nem releváns."
+analytics,finta,https://github.com/peerchemist/finta,analytics,nem illik,Pandas indikátorok. Az indikátoralapú szabálycsaládok elvetve.
+analytics,pandas-ta,https://github.com/twopirllc/pandas-ta,analytics,nem illik,"Több mint 130 indikátor és gyertyaalakzat. Indikátorbányászat, ami a már elvetett faktorhalmazokkal azonos típus."
+analytics,kand,https://github.com/rust-ta/kand,analytics,nem illik,Gyors indikátorkönyvtár. Nincs szükség rá.
+analytics,chart-patterns,https://github.com/focus1691/chart-patterns,analytics,nem illik,TypeScript alakzatfelismerő. Alakzatokra nincs bizonyíték (lásd honest-signals).
+analytics,ChartScout,https://chartscout.io,crypto,nem illik,"Kripto alakzat-riasztó szolgáltatás, marketing."
+analytics,Wickra,https://github.com/wickra-lib/wickra,analytics,nem illik,"514 streaming indikátor, Binance-demóval. Napi záróáras döntéshez fölösleges, indikátorbányászatra pedig csábít."
+analytics,QuantWave,https://github.com/lavs9/quantwave,framework,nem illik,"Polars TA és backtest, indiai opciós eszközökkel. Nincs benne időpont-helyes S&P 500 univerzum és LOC-modell. A rezsimdetektálása (HMM/GMM) volatilitás-rezsim, ami elvetett irány."
+analytics,Quantlib,https://www.quantlib.org,analytics,nem illik,Derivatíva-árazás. Opciót nem kereskedünk.
+analytics,PyQL,https://github.com/enthought/pyql,analytics,nem illik,"QuantLib-kötés, árazás. Nem releváns."
+analytics,QuantLib.jl,https://github.com/pazzo83/QuantLib.jl,analytics,nem illik,Julia nyelvű árazás. Nem releváns.
+analytics,FinancePy,https://github.com/domokane/FinancePy,analytics,nem illik,Derivatíva- és kötvényárazás. Nem releváns.
+analytics,tf-quant-finance,https://github.com/google/tf-quant-finance,analytics,nem illik,TensorFlow-os árazás. Nem releváns.
+analytics,vollib,https://github.com/vollib/vollib,analytics,nem illik,"Opciós implikált volatilitás. Nincs opciós adatunk, és opciót sem írhatunk."
+analytics,vanna,https://github.com/heykav/vanna,analytics,nem illik,Opciós görög-attribúció. Nem releváns.
+analytics,pyfolio,https://github.com/quantopian/pyfolio,analytics,mar megvan,"Kockázati tearsheet (Quantopian, már nem karbantartott). A mutatók és a gördülő összevetések megvannak."
+analytics,curistat,https://github.com/moxiespirit/MyClone/tree/main/volatility_platform,analytics,nem illik,"ES/NQ határidős volatilitás-előrejelzés MCP-vel. Határidős ügyletet nem kötünk, a volatilitás-rezsim szűrőt pedig már elvetettük."
+analytics,System R,https://agents.systemr.ai,llm-ai,nem illik,"Fizetős kockázati API AI-ügynököknek. A Kelly-méretezést és a Monte Carlo-szűrőt már vizsgáltuk és elvetettük, külső API-ra döntés pedig nem épülhet."
+analytics,QuantDojo Tools Hub,https://quantdojo.ai/tools/,resource,nem illik,"Webes kalkulátorok (pozícióméret, Kelly, Sharpe). Marketing, semmi új."
+analytics,cvxportfolio,https://github.com/cvxgrp/cvxportfolio,framework,nem illik,"Többperiódusos átlag-variancia optimalizálás költségmodellel. 3 papírnál és 5000 USD-nál értelmetlen. A mintastratégiái yfinance-univerzumon futnak, túlélési torzítással. GPLv3."
+analytics,skfolio,https://github.com/skfolio/skfolio,analytics,mar elvetve,"Már átvizsgáltuk (REPOK.md): inverz volatilitás, HRP, kockázati paritás, nem ment át."
+analytics,Riskfolio-Lib,https://github.com/dcajasn/Riskfolio-Lib,analytics,mar elvetve,"Kockázati paritás, HRP, CVaR-optimalizálás. 3 papírnál ezek inverz volatilitásra egyszerűsödnek, azt pedig elvetettük."
+analytics,Deepdow,https://github.com/jankrepl/deepdow,llm-ai,nem illik,Mélytanulásos súlyozás egy lépésben. 3 papíron zajillesztés lenne.
+analytics,PyPortfolioOpt,https://github.com/robertmartin8/PyPortfolioOpt,analytics,mar elvetve,"Hatékony front, Black–Litterman, HRP. A HRP elvetve, a hozambecslésre épülő optimalizálás 3 papíron zaj."
+analytics,empyrial,https://github.com/ssantoshp/Empyrial,analytics,nem illik,"Csomagoló a pyfolio/quantstats fölé, yfinance adattal. Semmi újat nem ad."
+analytics,spectre,https://github.com/Heerozh/spectre,framework,nem illik,"GPU-s faktormotor. A napi faktorhalmazokat elvetettük, a sebesség nem szűk keresztmetszet."
+analytics,tsfresh,https://github.com/blue-yonder/tsfresh,analytics,mar elvetve,"Automatikus jellemzőkinyerés idősorokból. Ez faktorhalmaz-bányászat, ugyanaz a típus, mint az elvetett alpha101/qlib158."
+analytics,Facebook Prophet,https://github.com/facebook/prophet,analytics,nem illik,"Szezonális üzleti előrejelző. Részvényárakra nincs bizonyított előnye, és az árfolyam-előrejelzést (Kronos) már elvetettük."
+analytics,pmdarima,https://github.com/alkaline-ml/pmdarima,analytics,nem illik,Automatikus ARIMA. Napi részvényhozamokon gyakorlatilag nulla az előrejelző ereje.
+analytics,hurst-calculator,https://github.com/Osamwonyi18/hurst-calculator,analytics,nem illik,"R/S Hurst-kitevő egy fájlban (a FractalCycles reklámja). Lo (1991) módosított R/S tesztje szerint a részvényhozamokban nincs hosszú memória, rövid ablakon pedig az R/S erősen torzított. Trendminőség-szűrőként a már elvetett „béka a fazékban” közeli rokona."
+data,Matplotlib,https://github.com/matplotlib/matplotlib,analytics,mar megvan,"Már a requirements-ben van, és a jelentések használják. Nincs teendő."
+data,Seaborn,https://github.com/mwaskom/seaborn,analytics,nem illik,"Statisztikai grafikonok a matplotlib fölött. A meglévő jelentésekhez nem kell, csak új függőség lenne."
+data,Dash,https://github.com/plotly/dash,analytics,nem illik,"Webes dashboard-keretrendszer, folyamatosan futó szerver kell hozzá. Egy naponta egyszer döntő paper botnál a Telegram-jelentés elég."
+data,Perspective,https://github.com/finos/perspective,analytics,nem illik,"Nagy, folyamatosan érkező (streamelt) adatokhoz készült táblázat- és grafikonkomponens. Nálunk napi adat van, nem kell."
+data,Streamlit,https://github.com/streamlit/streamlit,analytics,nem illik,"Gyors adat-webapp. Ha valaha kellene helyi nézegető, ez lenne a legegyszerűbb, de most semmit nem tesz hozzá a döntéshez vagy az ellenőrzéshez."
+data,gradio,https://github.com/gradio-app/gradio/,analytics,nem illik,Gépi tanulási modellek bemutató felülete. Nincs rá szükség.
+data,pylatex,https://github.com/JelteF/PyLaTeX/,analytics,nem illik,LaTeX-fájlokat generál. PDF-hez már van reportlab.
+data,D-Tale (Man Group),https://github.com/man-group/dtale,analytics,nem illik,"Pandas-táblák böngészője. Kutatáshoz kényelmes lehet, de nem kell, és nehéz függőség."
+data,mplfinance,https://github.com/matplotlib/mplfinance,analytics,nem illik,"Gyertyás grafikonokat rajzol. A stratégia nem gyertyamintákra épül. Ha kellene ilyen ábra, a meglévő matplotlibbal is megrajzolható."
+data,KLinePic,https://klinepic.com/,analytics,nem illik,"Fizetős külső szolgáltatás. A kötéseket fel kellene tölteni egy harmadik félhez (adatvédelmi kérdés), és nincs valódi haszna."
+data,btplotting,https://github.com/happydasch/btplotting,analytics,nem illik,Csak backtraderhez való. Mi nem azt használjuk.
+data,Kafka,https://github.com/apache/kafka,other,nem illik,"Üzenetsor nagy forgalmú, valós idejű rendszerekhez. Napi egy döntéshez túlméretezett."
+data,RedPanda,https://github.com/redpanda-data/redpanda/,other,nem illik,"Kafka-kompatibilis üzenetsor. Ugyanazért nem kell, mint a Kafka."
+data,BlazingMQ,https://github.com/bloomberg/blazingmq,other,nem illik,Nagy teljesítményű üzenetsor. Napi botnál nincs mire.
+data,ArcticDB (Man Group),https://github.com/man-group/ArcticDB,other,nem illik,"Idősor-adatbázis. A ~970 papír napi adata elfér egy npz- vagy parquet-fájlban, nem kell adatbázis."
+data,DuckDB,https://github.com/duckdb/duckdb,other,nem illik,"SQL közvetlenül parquet- és CSV-fájlokon. A SEC-adatok összefésülését kényelmesebbé tenné, de pandasszal is megoldható, ezért nem kell új függőség."
+data,pylance (Lance),https://github.com/lancedb/lance,other,nem illik,Gépi tanulási és vektoradatokhoz való fájlformátum. Nincs rá szükség.
+data,Arctic (Man Group),https://github.com/man-group/arctic,other,nem illik,"Régi, MongoDB kell hozzá, az utódja az ArcticDB. Nem kell."
+data,PyStore,https://github.com/ranaroussi/pystore,other,nem illik,Kevéssé karbantartott idősor-tár. A mostani fájlos tárolás elég.
+data,Marketstore,https://github.com/alpacahq/marketstore,other,nem illik,Külön szerverként futó idősor-adatbázis (Go). Túlméretezett.
+data,Tectonicdb,https://github.com/0b01/tectonicdb,other,nem illik,"Ajánlati könyv (order book) tickadataihoz, nagyfrekvenciás vagy kriptós felhasználásra. Nem illik."
+data,Redis,https://github.com/redis/redis,other,nem illik,Memóriában tartott adatbázis. A bot állapota JSON-fájlban jól megvan.
+data,kdb,https://github.com/KxSystems,other,nem illik,"Fizetős, saját q nyelvű adatbázis. Túlméretezett."
+data,FilingFirehose,https://github.com/jaablon/filingfirehose-python,data,nem illik,"Ingyen csak az utolsó 72 óra érhető el, a teljes archívum fizetős. Az alap 8-K adatok ingyen és tömegesen letölthetők a SEC-ről. A „rejtett tétel” osztályozás a cég saját, 21 napos méréséből jön, független ellenőrzés nincs."
+data,AltData Atlas,https://altdataatlas.com,resource,nem illik,"Szolgáltatók katalógusa, nem adat. A felsoroltak többsége fizetős, és nincs időpont-helyes (point-in-time) múltjuk."
+data,SiftingIO,https://sifting.io/product/forex,data,nem illik,"Általános piaci adat-API. Nincs benne időpont-helyes S&P 500 történet a kiesett papírokkal, az árfolyamadat pedig már megvan."
+data,polymarket-canary-tape,https://huggingface.co/datasets/oraclemangle/polymarket-canary-tape,crypto,nem illik,Előrejelzési piaci és kriptós tickadat 2026-ból. Semmi köze a részvényválasztáshoz.
+data,Convex Lake,https://convexlake.com,crypto,nem illik,Előrejelzési piaci és kriptós derivatív-adat. Nem illik.
+data,OpenBB Terminal,https://github.com/OpenBB-finance/OpenBBTerminal,data,nem illik,"Kutatási platform sok adatforrás fölött. Nagy függőség, nem ad időpont-helyes adatot, és ami nekünk kell, az már megvan."
+data,FinanceDatabase,https://github.com/JerBouma/FinanceDatabase,data,nem illik,"A mai jelölések besorolása (szektor, ország). A kiesett papírokra nem időpont-helyes, a szektoradat pedig már megvan."
+data,FinanceToolkit,https://github.com/JerBouma/FinanceToolkit,data,nem illik,"Fundamentumok a Financial Modeling Prepből. Ezek a mai, utólag javított számok, nem a közzététel napján ismertek, és a kiesett cégek hiányoznak, így backtesthez torzítanak. API-kulcs is kell."
+data,AkShare,https://github.com/akfamily/akshare,data,nem illik,Főleg kínai piaci adat. Nem illik.
+data,多因子模型数据 (GetAstockFactors),https://github.com/hugo2046/GetAstockFactors,data,nem illik,Kínai A-részvény faktoradat. Nem illik.
+data,findatapy,https://github.com/cuemacro/findatapy,data,nem illik,"Burkoló több forráshoz (Bloomberg, Quandl, Yahoo). Nem ad újat, ami kell, megvan."
+data,FXMacroData,https://github.com/fxmacrodata/fxmacrodata,data,nem illik,Devizapiaci makroadat. Nem illik a részvényválasztáshoz.
+data,yfinance,https://github.com/ranaroussi/yfinance,data,mar megvan,A szerver már használja tartalék árfolyamforrásként. Új felhasználás: második forrásként ellenőrizhetné az IBKR-árfolyamot a vétel előtt (lásd az eszközöknél).
+data,pandas-datareader,https://github.com/pydata/pandas-datareader,data,eszkoz,"FRED- és Ken French-adatokat tölt le. A Ken French-faktorokkal meg lehet nézni, hogy a lendulet 2010 utáni hozama csak piaci és momentum-faktor-e (lásd az eszközöknél). Magát a csomagot nem javaslom, mert 2021 óta nem jelent meg új kiadása, a letöltés sima urllib-bel is megy. A FRED hitelfelár mint válságjel csábító, de 1997–2026-ban csak 3–4 nagy válság volt, ezért nem tesztelhető megbízhatóan, és nem javaslom jelöltnek."
+data,Wallstreet,https://github.com/mcdallas/wallstreet,data,nem illik,"Valós idejű részvény- és opciós adat. Opciós múltunk nincs, opciót nem írunk."
+data,TuShare,https://github.com/waditu/tushare,data,nem illik,Kínai részvényadat. Nem illik.
+data,Investpy,https://github.com/alvarobartt/investpy,data,nem illik,"Az Investing.com oldalát kaparja le. Régóta nem működik megbízhatóan, és nem karbantartott."
+data,awesome-data,https://github.com/akfamily/awesome-data,resource,nem illik,"Adatforrások listája, főleg kínai forrásokkal. Nem adott új, időpont-helyes amerikai forrást."
+data,Fundamental Analysis Data,https://github.com/JerBouma/FundamentalAnalysis,data,nem illik,"FMP-alapú, a szerző a FinanceToolkitre cserélte. A számok nem a közzététel napja szerintiek."
+data,Financial Data (financialdata.net),https://financialdata.net/,data,nem illik,"Fizetős API, és nem bizonyított, hogy az adatai időpont-helyesek. Az ingyenes SEC-adat jobb kiindulás."
+data,StockAInsights,https://stockainsights.com,llm-ai,nem illik,"Fizetős, AI-val kinyert pénzügyi kimutatások. A SEC XBRL-adatai ingyen megvannak, LLM-es kinyerés pedig nem kell."
+data,Insider Alerts,https://insideralerts.io/,data,nem illik,"Riasztási felület bennfentes kötésekre. A mögötte levő Form 4 adat ingyen és tömegesen letölthető a SEC-ről, a 2. jelölt erre épül."
+data,goMacro.ai,https://gomacro.ai,llm-ai,nem illik,"AI-s makronaptár és forgatókönyvek. Nincs időpont-helyes múltja, és LLM-es."
+data,Chart Library,https://github.com/grahammccain/chart-library-mcp,llm-ai,nem illik,"Grafikonminta-hasonlóságból becsül következő napi hozamot, percadatokon, kb. 10 évre. Nincs mintán kívüli bizonyíték, és lényegében ugyanaz a fajta árfolyam-előrejelzés, mint a Kronos, ami nálunk nem működött."
+data,Helium MCP,https://heliumtrades.com/mcp-page/,llm-ai,nem illik,"Opciós árazás, AI-s bika/medve vélemény, hírhangulat. Nincs időpont-helyes múltja, opciós és LLM-es, egyik sem illik."
+data,US Options Market Structure Daily,https://github.com/myjr0629-hue/options-market-structure-daily,data,nem illik,"12 papír opciós szintjei, csak 2026 szeptemberétől. Opciós adat, és múlt nincs."
+data,The Stall,https://github.com/thebrierfox/the-stall,data,nem illik,"Hívásonként kriptóban (USDC) kell fizetni, ez kizárt. Ellenőrzött, időpont-helyes múltat sem ígér."
+data,AlphaAI,https://alphai.io/developers,llm-ai,nem illik,"Pontozott hírek és Form 4 események. Hír-előzmény a backtesthez nincs, a Form 4 rész pedig ingyen megvan a SEC-ről."
+data,BDE Score,https://github.com/hbhqq9/bde-score,llm-ai,nem illik,"AI-alapú pontszám 73 papírra. Nem illik a determinisztikus, időpont-helyes rendszerhez."
+data,Adanos Market Sentiment API,https://api.adanos.org/docs/,data,nem illik,"Reddit-, X- és Polymarket-hangulat. Nincs hosszú, időpont-helyes múlt, és a hangulatadat kizárt."
+data,13F Insight,https://13finsight.com,data,nem illik,"Fizetős 13F-platform. A 13F negyedéves és 45 nap késéssel jelenik meg, nagy cégeknél gyenge a bizonyíték. Ha kellene, a SEC 13F adatkészlete 2013 második negyedévétől ingyenes."
+data,SEC EDGAR Filing API (sec-api-python),https://github.com/janlukasschroeder/sec-api-python,data,nem illik,Fizetős API-kulcs kell hozzá. Ugyanez az adat ingyen és tömegesen letölthető a SEC-ről.
+data,edgartools,https://github.com/dgunning/edgartools,data,jelolt,"Ingyenes, MIT-licencű SEC EDGAR-kliens. Ez vezetett a két jelölthöz: a 8-K gyorsjelentés-dátumokhoz és a Form 4 bennfentes kötésekhez. Magát a csomagot nem kell a botba tenni, a kutatáshoz a SEC tömeges fájljai és a submissions JSON sima letöltéssel is elérhetők (kipróbáltam: a 2006 első negyedéves Form 3/4/5 fájl és az Apple 8-K Item 2.02 időbélyegei 2004-től letölthetők)."
+data,edgar-geo-revenue,https://github.com/Metricshour/edgar-geo-revenue,data,nem illik,"Földrajzi árbevétel-bontás a 10-K jelentésekből. Éves adat, és nincs rá bizonyított szabály a momentumválasztáshoz."
+data,AlphaSMO,https://github.com/alphasmo/alphasmo-tools,data,nem illik,"„Okos pénz” jel (13F + bennfentesek egyszerre vesznek). Nincs közzétett backtest, a múlt hossza nincs megadva, és a 13F 45 napos késése miatt a jel elavult."
+data,CongressionalStockBrain,https://congressionalstockbrain.com,llm-ai,nem illik,"Kongresszusi tagok kötései (STOCK Act, 2012-től, akár 45 nap késéssel) AI-pontszámmal. A szakirodalom (Eggers–Hainmueller 2013) szerint nem hoznak többlethozamot."
+data,"Helium MCP (GitHub, második bejegyzés)",https://github.com/connerlambden/helium-mcp,llm-ai,nem illik,"Ugyanaz, mint a fenti Helium MCP: opciós, LLM-es, nincs időpont-helyes múlt."
+data,Cryptofeed,https://github.com/bmoscon/cryptofeed,crypto,nem illik,Kriptótőzsdei adatfolyam. A kripto ki van zárva.
+data,Orderflow,https://github.com/focus1691/orderflow,crypto,nem illik,"Kriptós footprint gyertyák tickadatból. Kripto és napon belüli adat, nem illik."
+data,Agent Gateway,https://agent-gateway-kappa.vercel.app,crypto,nem illik,Kriptoárak (Hyperliquid). Nem illik.
+data,tessera-api,https://github.com/tesseralytics/python-client,crypto,nem illik,Hyperliquid-adatkészletek. Kripto.
+data,CoinPaprika,https://api.coinpaprika.com,crypto,nem illik,Kriptopiaci adat. Kripto.
+data,DexPaprika,https://api.dexpaprika.com,crypto,nem illik,"Decentralizált tőzsdei (DEX, DeFi) adat. Kripto."
+data,PreReason,https://github.com/PreReason/mcp,crypto,nem illik,Bitcoin- és makro-összefoglalók kész ítélettel. Kriptoközpontú és nem átlátható.
+data,Sharpe (sharpe.ai),https://www.sharpe.ai/docs/free-api,crypto,nem illik,"Kriptós finanszírozási ráták, opciók, hírek. Kripto."
+data,Coinugget,https://coinugget.com,crypto,nem illik,"Kriptós RSI- és volumenjelek. Kripto, és ezek a technikai jelek nálunk már el vannak vetve."
+data,Microverse Systems,https://microversesystems.com,crypto,nem illik,Ajánlati könyv (L2) adatok kriptótőzsdékről. Nagyfrekvenciás és kripto.
+data,Market Posture Daily,https://marketpd.com,data,mar elvetve,"50 és 200 napos trend, momentum, korreláció kriptóra és amerikai papírokra. Ez a már elvetett mozgóátlag- és rezsimszabályok változata, a kointegrációs pár-szűrőhöz pedig short kellene."
+data,BitBank,https://bitbank.nz,crypto,nem illik,AI-s kriptó-előrejelzés. Kripto és ML-előrejelzés.
+data,AgentServices,https://github.com/vbkotecha/aiservices-api,crypto,nem illik,Kriptós adatplatform kriptós fizetéssel. Nem illik.
+data,WealthVille,https://wealthville.net/api/v1,crypto,nem illik,DeFi likviditási pool-pontozás. Kripto.
+data,Shingou,https://shingou.io,crypto,nem illik,"Kriptós hírhangulat. Dicséretes, hogy a negatív eredményeit is közli, de kripto, és a saját mérése szerint a jele érmedobás szintű."
+data,0xArchive,https://docs.0xarchive.io/,crypto,nem illik,Hyperliquid- és Lighter-piaci adat. Kripto.
+data,ByKaranteli,https://github.com/bykarantelicom/bykaranteli-mcp,crypto,nem illik,"Kriptós derivatív-adat. A CFTC COT-pozíciók is benne vannak, de csak 2018-tól, és azok a CFTC-től ingyen is elérhetők. Nem javaslom."
+data,EIDEX,https://eidex.io/screener,crypto,nem illik,Kriptós swap- és híd-árajánlatok összehasonlítása. Kripto.
+data,Parsec,https://github.com/parsecular/parsec-mcp,other,nem illik,Előrejelzési piacok adata és kereskedése. Nem illik a részvényrendszerhez.
+data,ProfitPlay Agent Arena,https://github.com/jarvismaximum-hue/profitplay-starter,crypto,nem illik,AI-ügynökök kriptós tippjátéka. Nem illik.
+data,pykalshi,https://github.com/ArshKA/kalshi-client,other,nem illik,Kalshi előrejelzési piac kliense. Nem illik.
+data,TurbineFi,https://turbinefi.com,other,nem illik,Előrejelzési piaci stratégiaépítő. Nem illik.
+data,TBD Predict,https://github.com/ego-protocol/tbd-vote-cli,crypto,nem illik,Solana-alapú véleménypiac. Kripto.
+data,PolyMind,https://polyminds.netlify.app/,llm-ai,nem illik,Polymarket-riasztások több LLM-mel. Nem illik.
+data,marketlens,https://marketlens.trade,other,nem illik,Polymarket ajánlati könyv múltja 2026-tól. Nem illik.
+data,Live Tennis API,https://livetennisapi.com,other,nem illik,Tenisz-sportadat előrejelzési piacokhoz. Nem illik.
+data,resolvedkit,https://github.com/resolvedmarkets/resolvedkit,framework,nem illik,Polymarket-backtester. Nem illik.
+data,Resolved Markets,https://resolvedmarkets.com,other,nem illik,Polymarket-adatok 2026-tól. Nem illik.
+data,Prediction Market Pro Stats,https://github.com/tipsstats/prediction-market-pro-stats,other,nem illik,Sportos előrejelzési piaci statisztikák. Nem illik.
+data,Ib_insync,https://github.com/erdewit/ib_insync,broker,mar megvan,"A szerzője halála után archiválták. Az utódját, az ib_async-ot a rendszer már használja."
+data,PENDAX,https://github.com/CompendiumFi/PENDAX-SDK,crypto,nem illik,Kriptótőzsdei SDK. Kripto.
+data,ccxt,https://github.com/ccxt/ccxt,crypto,nem illik,Kriptótőzsdei API. Kripto.
+data,Coinnect,https://github.com/hugues31/coinnect,crypto,nem illik,Rust kriptótőzsdei kliens. Kripto.
+data,async_rithmic,https://github.com/rundef/async_rithmic,broker,nem illik,"Rithmic határidős API, nem IBKR. Nem illik."
+data,pmxt,https://github.com/pmxt-dev/pmxt,other,nem illik,Előrejelzési piacok kereskedési API-ja. Nem illik.
+data,PolyClawster,https://github.com/al1enjesus/polyclawster,llm-ai,nem illik,AI-ügynök Polymarket-kereskedéshez. Nem illik.
+data,NanoStack,https://api.nano-labs.io,crypto,nem illik,Blokkláncok közötti végrehajtás. Kripto.
+data,TickerAll,https://tickerall.com,broker,nem illik,"MetaTrader 4/5 (deviza, CFD) bróker-API, nem IBKR. Nem illik."
+resources,Jane Street Tech Blog,https://blog.janestreet.com/,resource,nem illik,OCaml- és rendszerfejlesztési blog. Napi részvényválasztási vagy kockázati szabály nincs benne.
+resources,Signals and Threads (Jane Street podcast),https://signalsandthreads.com/,resource,nem illik,Mérnöki és piaci mikrostruktúra-beszélgetések. Tesztelhető napi szabály nincs benne.
+resources,Jane Street Tech Talks,https://www.janestreet.com/tech-talks/,resource,nem illik,"Előadások fordítóprogramokról, FPGA-ról és OCaml-ről. A rendszerhez nem kapcsolódnak."
+resources,Jane Street Open Source,https://opensource.janestreet.com/,framework,nem illik,OCaml-könyvtárak. Python-botba nem építhetők be.
+resources,Man Group Tech Blog,https://www.man.com/tech-articles-all,resource,nem illik,"A link ma a Man technológiai bemutatójára irányít (ArcticDB, toborzás). Kereskedési szabályt nem tartalmaz."
+resources,Man Institute podcast,https://www.man.com/maninstitute/podcasts,resource,nem illik,"Általános befektetési podcast. A trendkövetési témái a már elvetett piaci időzítő szabályok (12 havi abszolút momentum, mozgóátlag-keresztezés) rokonai."
+resources,"Man Group GitHub (dtale, ArcticDB, notebooker, PyBloqs)",https://github.com/man-group,analytics,nem illik,"Intézményi méretű adatbázis, adatnézegető és ütemezett notebook-jelentés. A ~970 papír napi adatához elég a mostani parquet/npz, a jelentéshez a reportlab és a Telegram. Ezek új, nehéz függőséget hoznának."
+resources,D.E. Shaw GitHub,https://github.com/deshaw,framework,nem illik,"Jupyter-bővítmények, pyflyby és versioned-hdf5: fejlesztői kényelmi eszközök, a stratégiát nem érintik."
+resources,Two Sigma Engineering,https://www.twosigma.com/topic/engineering/,resource,nem illik,Infrastruktúráról szóló mérnöki cikkek.
+resources,Two Sigma GitHub,https://github.com/twosigma,framework,nem illik,"flint (Spark-idősor), beakerx, archivált ütemezők. A marbles csak a tesztek hibaüzeneteit teszi olvashatóbbá, ez nem ér meg egy új függőséget."
+resources,HRT Engineering,https://www.hudsonrivertrading.com/hrtbeat/category/engineering/,resource,nem illik,"Nagyfrekvenciás kereskedés C++-ban, kis késleltetéssel. A napi záróáras bothoz nem kapcsolódik."
+resources,RavenPack Insight,https://www.ravenpack.com/insights/research/,data,nem illik,"Fizetős hírhangulat-adat. Nincs ingyenes, időpont-helyes múltja, és hírhangulat-adatunk sincs."
+resources,Alexandria Technology Insight,https://www.alexandriatechnology.com/insights,data,nem illik,"Fizetős NLP-alapú hír- és szövegelemzés. Ugyanaz a korlát, mint a RavenPacknél."
+resources,Building Low Latency Applications with C++ (könyv),https://www.packtpub.com/product/building-low-latency-applications-with-c/9781837639359,resource,nem illik,Nagyfrekvenciás kereskedés (HFT) és C++ tőzsdei motor. Napi stratégiához nem kell.
+resources,Building Low Latency Applications with C++ – forráskód,https://github.com/PacktPublishing/Building-Low-Latency-Applications-with-CPP,framework,nem illik,C++ ajánlati könyv (order book) és árjegyzés. Nem illik a rendszerhez.
+resources,"Quantitative Portfolio Management (Isichenko, 2021)",https://www.amazon.co.uk/Quantitative-Portfolio-Management-Statistical-Arbitrage/dp/1119821320,resource,nem illik,"Piacsemleges statisztikai arbitrázs, sok papírral és shorttal. Kód nincs hozzá, és a short tiltott."
+resources,Algorithmic Trading with Python (Conlan),https://github.com/chrisconlan/algorithmic-trading-with-python,strategy,mar megvan,"Szimulátor, rácskeresés, fehérzaj- és bootstrap-kontroll. Ezek nálunk fejlettebb formában megvannak (véletlen kontrollok, PBO, DSR, blokk-bootstrap). A mellékelt adat túlélési torzítású."
+resources,"Python for Algorithmic Trading (Hilpisch, py4at)",https://github.com/yhilpisch/py4at,resource,nem illik,"Egy papíron számolt SMA, momentum és átlaghoz visszatérés, napon belüli Oanda/FXCM-kereskedés. A mozgóátlag-keresztezést már elvetettük, a monitorozása kezdetleges."
+resources,"pysystemtrade (Carver, Systematic Trading)",https://github.com/robcarver17/pysystemtrade,framework,mar elvetve,"Határidős IB-rendszer. Átnéztük a szabályait (ewmac, breakout, accel, skew, rel_mom, cs_mr): mind egy-egy már elvetett jel közeli rokona (mozgóátlag-keresztezés, 52 hetes csúcs, 6-1/12-7 momentum, MAX-szűrő, reziduális momentum). A puffer megvan, a volatilitás-célzást elvetettük. A kiugróár-ellenőrzésnek nálunk a JUMP_LIMIT felel meg."
+resources,"Machine Learning for Algorithmic Trading (Jansen, 3. kiadás)",https://github.com/stefan-jansen/machine-learning-for-trading,resource,jelolt,"Az időpont-helyes SEC EDGAR-adatcsatorna (4. és 8. fejezet) adta az EAR-jelöltet. A 16. fejezet RAS-a és a 19./26. fejezet sodródásfigyelése eszközként hasznos. A modelljei (GBM, mély háló) 3 papírnál túlillesztenének."
+resources,Advances in Financial ML – feladatmegoldások,https://github.com/BlackArbsCEO/Adv_Fin_ML_Exercises,resource,mar megvan,"Tripla korlát, meta-címkézés, tisztított keresztvalidáció, tört differenciálás: ezek ML-címkézéshez kellenek, a botban nincs ML-modell. A DSR már megvan."
+resources,Machine Learning for Asset Managers (emoen),https://github.com/emoen/Machine-Learning-for-Asset-Managers,resource,eszkoz,Az NCO és a zajszűrt kovariancia 3 papírnál inverz volatilitásra egyszerűsödik (elvetve). A trend-scanning a béka-a-fazékban jel és a volatilitással korrigált momentum rokona. Az ONC-klaszterezés viszont jól használható a szektorcímkék időpont-helyes ellenőrzésére.
+resources,QuantBox (quant.funcoder.net),https://quant.funcoder.net/,resource,nem illik,"A lista szerzőjének blogja két AWS/serverless adatcsatorna-cikkel, az egyik SEC-bennfentes adatról szól. Stratégia nincs benne."
+resources,大富翁量化 (zillionare),https://github.com/zillionare/zillionare,resource,nem illik,Kínai A-részvényekről szóló blog és kurzus.
+resources,Proof Engineering: The Algorithmic Trading Platform,https://medium.com/prooftrading/proof-engineering-the-algorithmic-trading-platform-b9c2f195433d,resource,nem illik,"Intézményi végrehajtó platform felépítése AWS-en, szekvenált adatfolyamokkal. Egy napi LOC-botnak nem ad újat."
+resources,KeepRule,https://keeprule.com,other,nem illik,"Buffett- és Munger-elvek gyűjteménye, marketingoldal. Nem gépi szabály."
+resources,Algorithmic Trading for Cryptocurrencies (tudorials),https://github.com/tudorelu/tudorials/tree/master/trading,crypto,nem illik,Kripto-oktatóanyag. A kripto ki van zárva.
+resources,Solo Crypto Quant Starter Kit (cipher-starter),https://github.com/cryptomotifs/cipher-starter,crypto,nem illik,"Solana-bot, MEV-védelem, tárcák. Kripto és marketing."
+resources,Hudson and Thames (GitHub),https://github.com/hudson-and-thames,analytics,eszkoz,"Az mlfinlab ma zárt. Az arbitragelab párkereskedés (elvetve), a portfoliolab HRP (elvetve), a betting-against-beta lényegében a béta-szűrő (elvetve). A meta-labeling ML-szűrő, és a Kronos- meg a szűrőtesztek után nem ígéretes. Az ONC-útmutató hasznos a szektorellenőrzéshez."
+resources,量化交易知识集 (systematic-trading-knowledge-collection),https://github.com/wangzhe3224/systematic-trading-knowledge-collection,resource,nem illik,"Kínai tudáskártyák. Az alpha-pool alpha101/gtja191-faktorai már elvetve. A dataset-jegyzet a SEC EDGAR és a Form 3/4/5 forrásra mutat, ez az EAR-jelölt adatforrása."
+resources,Awesome Quant 中文 (thuquant),https://github.com/thuquant/awesome-quant,resource,nem illik,"Kínai forráslista, főleg A-részvény-eszközök."
+resources,awesome-deep-trading,https://github.com/cbailes/awesome-deep-trading,llm-ai,nem illik,"ML/DL cikklista, főleg napon belüli előrejelzésről. A Kronos-teszt után a mélytanulásos előrejelzés nem ígéretes."
+resources,Awesome Crypto Trading Bots,https://github.com/botcrypto-io/awesome-crypto-trading-bots,crypto,nem illik,Kriptobot-lista.
+resources,Congressional Stock Brain,https://congressionalstockbrain.com,data,nem illik,"Az oldal most nem érhető el (402-es hiba). A STOCK Act-bejelentések 2012 utáni hozamelőnyét a kutatás nem igazolta (Belmont és mtsai, 2022), a bejelentés ráadásul akár 45 nap késéssel jön."
+resources,PolyMind,https://polyminds.netlify.app/,crypto,nem illik,"Polymarket-riasztások LLM-elemzéssel. Előrejelzési piac és LLM, mindkettő ki van zárva (a README-ben és a crypto_focus.md-ben is szerepel)."
+resources,EventTrader (cymetica),https://cymetica.com,crypto,nem illik,Kriptotőzsde AI-ügynökökkel és tokennel. Marketing.
+resources,ToolsNova,https://toolsnova.net,other,nem illik,Forex- és arany-kalkulátorok (a README-ben és a crypto_focus.md-ben is szerepel).
+resources,perp-arbitrageur,https://github.com/perpetual-protocol/perp-arbitrageur,crypto,nem illik,DeFi-perp arbitrázs.
+resources,FTX funding arbitrage scanner,https://github.com/staccDOTsol/FTX_and_four_other_exchange_futures_and_funding_arbitrage_scanner,crypto,nem illik,Kripto finanszírozási arbitrázs. Az FTX már nem is létezik.
+resources,Liquidation Bot (HydroProtocol),https://github.com/HydroProtocol/liquidation_bot,crypto,nem illik,DEX-likvidációs bot.
+resources,T-1000,https://github.com/Draichi/T-1000,crypto,nem illik,Mélytanulásos kriptobot (Ray).
+resources,Tai,https://github.com/fremantle-industries/tai,crypto,nem illik,"Elixir-alapú, valós idejű kriptokereskedési eszközkészlet."
+resources,bTrader,https://github.com/gabriel-milan/btrader,crypto,nem illik,Háromszög-arbitrázs a Binance-on.
+resources,crypto-crawler-rs,https://github.com/crypto-crawler/crypto-crawler-rs,crypto,nem illik,Kripto ajánlatikönyv-gyűjtő (crawler).
+resources,cryptotrader-core,https://github.com/monomadic/cryptotrader-core,crypto,nem illik,Rust kriptotőzsde-kliens.
+resources,openlimits,https://github.com/nash-io/openlimits,crypto,nem illik,Rust kriptotőzsde-API.
+resources,Freqtrade,https://github.com/freqtrade/freqtrade,crypto,nem illik,Kriptobot-keretrendszer. A Telegram-vezérlés nálunk már megvan.
+resources,Hummingbot,https://github.com/CoinAlpha/hummingbot,crypto,nem illik,Kripto-árjegyzés (market making).
+resources,Jesse,https://github.com/jesse-ai/jesse,crypto,nem illik,Kripto-keretrendszer.
+resources,OctoBot,https://github.com/Drakkar-Software/OctoBot,crypto,nem illik,Kriptobot technikai elemzéssel és social tradinggel.
+resources,Kelp,https://github.com/stellar/kelp,crypto,nem illik,Árjegyző bot a Stellar DEX-en.
+resources,DeepAlpha,https://github.com/stefanoviana/deepalpha,crypto,nem illik,"Kripto-ML bot marketing-állítással (70,9% pontosság). Kripto és ML."
+resources,Golang Crypto Trading Bot,https://github.com/saniales/golang-crypto-trading-bot/tree/develop,crypto,nem illik,Go nyelvű kriptobot.
+resources,BBGO,https://github.com/c9s/bbgo,crypto,nem illik,Go nyelvű kriptobot.
+resources,Blankly,https://github.com/blankly-finance/blankly,framework,nem illik,"Több eszközosztályos keretrendszer Alpacán keresztül, IBKR nélkül. A meglévő időpont-helyes motorhoz képest nem ad újat."
+resources,Peregrine,https://github.com/wardbradt/peregrine,crypto,nem illik,Tőzsdék közötti kriptoarbitrázs-kereső.
+resources,K (Krypto-trading-bot),https://github.com/ctubio/Krypto-trading-bot,crypto,nem illik,Nagyfrekvenciás kripto-árjegyzés C++-ban.
+resources,polymarket-whales,https://github.com/al1enjesus/polymarket-whales,crypto,nem illik,Előrejelzési piaci bálnakövető.
+resources,gocryptotrader,https://github.com/thrasher-corp/gocryptotrader,crypto,nem illik,Go nyelvű kriptobot.
+resources,Solana SDK Tools,https://github.com/DebuggingMax/solana-sdk-tools,crypto,nem illik,Solana DEX-tokenszkenner.
+resources,Microverse Systems,https://microversesystems.com,crypto,nem illik,Kripto L2 ajánlatikönyv-adat.
+resources,Signalview,https://www.signalview.xyz,crypto,nem illik,Hyperliquid-perp AI-ügynökök.
+resources,TrendRider Strategy,https://github.com/darkvolg/trendrider-strategy,crypto,nem illik,"Freqtrade-kriptostratégia lépcsős, időalapú korai kiszállással. Ez a már elvetett szoros vagy követő stopok rokona, ráadásul kriptón."
+resources,INDICIA DESK,https://indiciadesk.com/en/vol,crypto,nem illik,Kriptoopció-elemzés.
+resources,perpsignal,https://github.com/mokshyaprotocol/signalview,crypto,nem illik,Perp-backtester tőkeáttétellel és finanszírozással.
+resources,FillBench,https://fillbench.com,crypto,nem illik,Kriptotőzsde-API-k késleltetési mérése.
+resources,FundingRadar,https://github.com/economic-agent/fundingradar,crypto,nem illik,Perp-finanszírozási ráták rangsora.
+resources,RektCalc,https://rektcalc.com/calculators.html,crypto,nem illik,Kripto-kockázati kalkulátorok.
+resources,Volametric,https://volametric.com,crypto,nem illik,"Kriptoopció-elemzés, fizetős."
